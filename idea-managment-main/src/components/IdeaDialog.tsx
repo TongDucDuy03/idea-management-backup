@@ -327,7 +327,6 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
           optimizedDataUrl = smallerCanvas.toDataURL('image/jpeg', 0.3);
         }
         
-        console.log(`Image optimized: ${file.size} bytes -> ${optimizedDataUrl.length} bytes (${Math.round((1 - optimizedDataUrl.length / file.size) * 100)}% reduction)`);
         resolve(optimizedDataUrl);
       };
       
@@ -419,12 +418,6 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
         // It's a URL from the server - don't send it back
         delete submitData.afterImage;
       }
-      
-      console.log('Submitting dialog data:', {
-        rewardApprovalDate: submitData.rewardApprovalDate,
-        hasBeforeImage: submitData.beforeImage !== undefined ? !!submitData.beforeImage : '(unchanged)',
-        hasAfterImage: submitData.afterImage !== undefined ? !!submitData.afterImage : '(unchanged)',
-      });
       
       await onSave(submitData);
       onClose();

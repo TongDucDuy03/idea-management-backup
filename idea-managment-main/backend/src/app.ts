@@ -4,6 +4,7 @@ import cors from 'cors';
 import mongoose from 'mongoose';
 import { auth } from './middleware/auth';
 import { makeAuth } from './middleware/makeAuth';
+import { aiBotGuard } from './middleware/aiBotGuard';
 import { allowedOrigins as getAllowedOrigins } from './config/security';
 import { isOriginAllowed } from './middleware/origin';
 import { resolveUploadDir, ensureUploadDirExists } from './utils/uploadDir';
@@ -22,6 +23,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
 app.disable('x-powered-by');
 app.use(helmet({ contentSecurityPolicy: false, strictTransportSecurity: isProduction ? { maxAge: 31536000 } : false, crossOriginResourcePolicy: { policy: 'same-site' } }));
+app.use(aiBotGuard);
 
 const uploadsDir = resolveUploadDir();
 ensureUploadDirExists(uploadsDir);

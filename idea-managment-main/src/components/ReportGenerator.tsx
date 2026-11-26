@@ -307,7 +307,6 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
         import('html2canvas'),
         import('jspdf'),
       ]);
-      console.log('Bắt đầu tạo PDF...', { totalIdeas, reportType });
       
       // Create temporary div with isolated styling
       const tempDiv = document.createElement('div');
@@ -335,9 +334,6 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
       
       // Wait for DOM to settle
       await new Promise(resolve => setTimeout(resolve, 1000));
-      
-      console.log('Content height:', tempDiv.scrollHeight);
-      console.log('Content width:', tempDiv.scrollWidth);
       
       // Convert to canvas with simple settings
       const canvas = await html2canvas(tempDiv, {
@@ -368,8 +364,6 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
           clonedDoc.head.appendChild(style);
         }
       });
-      
-      console.log('Canvas created:', canvas.width, 'x', canvas.height);
       
       document.body.removeChild(tempDiv);
       
@@ -403,7 +397,6 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
       const fileName = `bao_cao_thong_ke_${new Date().toISOString().split('T')[0]}.pdf`;
       pdf.save(fileName);
       
-      console.log('PDF saved:', fileName);
       setOpen(false);
       
     } catch (error) {
@@ -411,7 +404,6 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
       
       // If OKLCH error occurs, try fallback method
       if ((error as Error).message.includes('oklch') || (error as Error).message.includes('color function')) {
-        console.log('OKLCH error detected, trying fallback method...');
         try {
           await generatePDFFallback();
           return;

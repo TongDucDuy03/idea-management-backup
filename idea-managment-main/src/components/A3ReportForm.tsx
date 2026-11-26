@@ -54,14 +54,6 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
       try {
         const { data } = await api.get(`/ideas/detail/code/${encodeURIComponent(idea.ideaCode)}`);
         setReportData(data);
-        console.log('Loaded idea data by code:', {
-          _id: (data as any)._id,
-          ideaCode: (data as any).ideaCode,
-          hasBeforeImage: 'beforeImage' in (data as any),
-          hasAfterImage: 'afterImage' in (data as any),
-          beforeImageLength: (data as any).beforeImage ? (data as any).beforeImage.length : 0,
-          afterImageLength: (data as any).afterImage ? (data as any).afterImage.length : 0
-        });
       } catch {
         // fallback to prop
         setReportData(idea);
@@ -127,7 +119,6 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
           optimizedDataUrl = smallerCanvas.toDataURL('image/jpeg', 0.3);
         }
         
-        console.log(`Image optimized: ${file.size} bytes -> ${optimizedDataUrl.length} bytes (${Math.round((1 - optimizedDataUrl.length / file.size) * 100)}% reduction)`);
         resolve(optimizedDataUrl);
       };
       
@@ -148,25 +139,11 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
       return;
     }
     
-    console.log(`Handling ${field} image:`, {
-      fileName: file.name,
-      fileSize: file.size,
-      fileType: file.type
-    });
-    
     try {
       // Tối ưu hóa hình ảnh trước khi lưu
       const optimizedDataUrl = await optimizeImage(file);
       
-      console.log(`${field} optimized data URL length:`, optimizedDataUrl.length);
-      setReportData(prev => {
-        const newData = { ...prev, [field]: optimizedDataUrl };
-        console.log(`Updated reportData with ${field}:`, {
-          [field]: optimizedDataUrl ? 'Present' : 'Missing',
-          allFields: Object.keys(newData)
-        });
-        return newData;
-      });
+      setReportData(prev => ({ ...prev, [field]: optimizedDataUrl }));
       
       setError(''); // Clear any previous errors
     } catch (error) {
@@ -182,30 +159,10 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
     setError('');
     
     try {
-
-      // Log dữ liệu trước khi gửi
-      console.log('Saving A3 report data:', {
-        ideaId: idea._id,
-        beforeImage: (reportData as any).beforeImage ? 'Present' : 'Missing',
-        afterImage: (reportData as any).afterImage ? 'Present' : 'Missing',
-        beforeImageLength: (reportData as any).beforeImage ? (reportData as any).beforeImage.length : 0,
-        afterImageLength: (reportData as any).afterImage ? (reportData as any).afterImage.length : 0,
-        reportData: reportData
-      });
-
       // Cập nhật qua endpoint có xác thực. Endpoint công khai theo mã ý tưởng
       // (PUT /ideas/code/:ideaCode) đã bị gỡ vì cho phép sửa nội dung mà không
       // cần đăng nhập.
-      const response = await api.put(`/ideas/${idea._id}`, reportData);
-
-      console.log('Save response:', {
-        _id: response.data._id,
-        ideaCode: response.data.ideaCode,
-        hasBeforeImage: 'beforeImage' in response.data,
-        hasAfterImage: 'afterImage' in response.data,
-        beforeImageLength: response.data.beforeImage ? response.data.beforeImage.length : 0,
-        afterImageLength: response.data.afterImage ? response.data.afterImage.length : 0
-      });
+      await api.put(`/ideas/${idea._id}`, reportData);
 
       setSuccess('Báo cáo A3 đã được lưu thành công!');
       setTimeout(() => {

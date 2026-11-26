@@ -67,9 +67,9 @@ async function idea() {
     benefitValue: 1000000, rewardAmount: 200000, note: 'private note', beforeImagePath: '/uploads/private.png' });
 }
 
-test('anonymous requests cannot enumerate records or read uploads; lookup only exposes progress', async () => {
+test('anonymous requests cannot read private records or uploads; lookup only exposes progress', async () => {
   await idea();
-  for (const url of ['/api/ideas', '/api/ideas/public', '/api/ideas/detail/code/TEST-SECRET', '/uploads/private.png']) {
+  for (const url of ['/api/ideas', '/api/ideas/detail/code/TEST-SECRET', '/uploads/private.png']) {
     assert.equal((await request(url)).status, 401, url);
   }
   for (const url of ['/api/ideas/code/TEST-SECRET', '/api/ideas/search?ideaCode=TEST-SECRET']) {
@@ -79,6 +79,25 @@ test('anonymous requests cannot enumerate records or read uploads; lookup only e
     assert.deepEqual(Object.keys(data).sort(), ['ideaCode', 'status', 'submissionDate']);
   }
   assert.equal((await request('/api/ideas/search?ideaCode[$ne]=x')).status, 400);
+});
+
+test('anonymous dashboard exposes only its intentional public whitelist, never private fields', async () => {
+  await idea();
+  const response = await request('/api/ideas/public');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const rows = await response.json();
+  assert.equal(rows.length, 1);
+  const allowed = ['_id', 'ideaCode', 'fullName', 'department', 'idea', 'status', 'rewardStatuses', 'submissionDate'];
+  for (const row of rows) {
+    assert.ok(Object.keys(row).every(key => allowed.includes(key)), JSON.stringify(Object.keys(row)));
+    assert.equal(row.ideaCode, 'TEST-SECRET');
+    assert.equal(row.fullName, 'Private Name');
+    assert.equal(row.idea, 'Internal plan');
+    for (const key of ['note', 'rewardAmount', 'benefitValue', 'beforeImagePath', 'beforeImageUrl', 'solution', 'benefit']) {
+      assert.equal(Object.hasOwn(row, key), false, key);
+    }
+  }
 });
 
 test('public submission cannot set approval, rewards, internal notes or role; email escapes all fields', async () => {
@@ -128,7 +147,9 @@ test('mutations require CSRF and viewer cannot write, delete or import', async (
   const record = await idea();
   const admin = await login();
   const viewer = await login('viewer');
-  assert.equal((await request('/api/ideas', viewer)).status, 200);
+  assert.equal((await request('/api/ideas', viewer)).status, 403);
+  assert.equal((await request('/api/ideas/public', viewer)).status, 200);
+  assert.equal((await request('/api/ideas', admin)).status, 200);
   assert.equal((await request('/api/ideas/' + record._id, { method: 'PUT', cookie: admin.cookie, body: { note: 'x' } })).status, 403);
   for (const [method, url] of [['PUT', '/api/ideas/' + record._id], ['DELETE', '/api/ideas/' + record._id],
     ['POST', '/api/ideas/admin'], ['POST', '/api/imports/preview'], ['POST', '/api/a3-reports']]) {
@@ -148,7 +169,9 @@ test('legacy users default to viewer and password changes invalidate existing se
   await User.collection.updateOne({ username: 'viewer' }, { $unset: { role: '' } });
   const viewer = await login('viewer');
   assert.equal(viewer.data.user.role, 'viewer');
-  assert.equal((await request('/api/ideas', viewer)).status, 200);
+  assert.equal((await request('/api/auth/session', viewer)).status, 200);
+  assert.equal((await request('/api/ideas', viewer)).status, 403);
+  assert.equal((await request('/api/ideas/public', viewer)).status, 200);
   assert.equal((await request('/api/ideas/admin', { ...viewer, method: 'POST', body: { department: 'x' } })).status, 403);
   const user = await User.findOne({ username: 'viewer' });
   user.password = 'Changed-strong-password!';
@@ -267,4 +290,60 @@ test('development proxy preserves Origin and forwards both API and protected upl
     }
     assert.equal((await fetch(url + '/uploads/private.png')).status, 401);
   } finally { await new Promise(resolve => proxy.close(resolve)); }
+});
+
+test('responses include X-Robots-Tag anti-indexing header across health, public API and protected uploads', async () => {
+  await idea();
+  await fs.writeFile(path.join(uploadDir, 'private.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+  const auth = await login();
+  const expected = 'noindex, nofollow, noarchive, noai, noimageai';
+  for (const [url, options] of [['/api/health', {}], ['/api/ideas/public', {}], ['/uploads/private.png', auth]]) {
+    const response = await request(url, options);
+    assert.equal(response.status, 200, url);
+    assert.equal(response.headers.get('x-robots-tag'), expected, url);
+  }
+});
+
+test('AI crawler User-Agents are blocked with 403 while /api/health and normal browsers remain accessible', async () => {
+  await idea();
+  await fs.writeFile(path.join(uploadDir, 'private.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+  const auth = await login();
+  for (const botUa of ['GPTBot/1.0', 'ChatGPT-User/1.0', 'ClaudeBot/1.0', 'PerplexityBot/1.0']) {
+    for (const [url, options] of [
+      ['/api/ideas/public', {}],
+      ['/api/ideas/code/TEST-SECRET', {}],
+      ['/uploads/private.png', auth],
+    ]) {
+      const response = await request(url, {
+        ...options,
+        headers: { ...(options.headers || {}), 'User-Agent': botUa },
+      });
+      assert.equal(response.status, 403, `${botUa} -> ${url}`);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive, noai, noimageai');
+    }
+    const health = await request('/api/health', { headers: { 'User-Agent': botUa } });
+    assert.equal(health.status, 200, `${botUa} -> /api/health`);
+  }
+  const browser = await request('/api/ideas/public', {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36' },
+  });
+  assert.equal(browser.status, 200);
+});
+
+test('static robots, HTML meta and nginx configs enforce AI crawler blocking and noindex', async () => {
+  const projectRoot = path.resolve(__dirname, '../..');
+  const [robotsTxt, indexHtml, secHeaders, nginxConf] = await Promise.all([
+    fs.readFile(path.join(projectRoot, 'public/robots.txt'), 'utf8'),
+    fs.readFile(path.join(projectRoot, 'public/index.html'), 'utf8'),
+    fs.readFile(path.join(projectRoot, 'nginx-security-headers.conf'), 'utf8'),
+    fs.readFile(path.join(projectRoot, 'nginx.conf'), 'utf8'),
+  ]);
+  assert.match(robotsTxt, /User-agent:\s*GPTBot[\s\S]*Disallow:\s*\//);
+  assert.match(robotsTxt, /User-agent:\s*\*[\s\S]*Disallow:\s*\//);
+  assert.match(indexHtml, /<meta\s+name="robots"\s+content="noindex,\s*nofollow,\s*noarchive,\s*noai,\s*noimageai"\s*\/>/);
+  assert.match(secHeaders, /add_header\s+X-Robots-Tag\s+"noindex,\s*nofollow,\s*noarchive,\s*noai,\s*noimageai"\s+always;/);
+  assert.match(nginxConf, /\$http_user_agent\s+~\*\s+".*GPTBot.*ClaudeBot.*"/);
+  assert.match(nginxConf, /\$uri\s*=\s*\/robots\.txt/);
+  assert.match(nginxConf, /return\s+403;/);
 });

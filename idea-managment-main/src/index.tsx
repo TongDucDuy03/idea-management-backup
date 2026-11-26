@@ -6,6 +6,9 @@ import CssBaseline from '@mui/material/CssBaseline';
 import GlobalStyles from './theme/globalStyles';
 import theme from './theme/theme';
 import App from './App';
+import { showSelfXssWarning } from './utils/consoleWarning';
+
+showSelfXssWarning();
 
 ReactDOM.render(
   <React.StrictMode>
