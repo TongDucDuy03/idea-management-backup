@@ -9,8 +9,18 @@ export function showSelfXssWarning(): void {
 
   try {
     console.log(
-      '%cDỪNG LẠI!',
-      'color: #dc2626; font-size: 36px; font-weight: 800; text-shadow: 1px 1px 0 #7f1d1d;'
+      '%c🤨 Vào đây làm gì? Đi ra đi! 👋😜',
+      [
+        "font-family: 'Comic Sans MS', 'Comic Neue', 'Chalkboard SE', cursive",
+        'font-size: 34px',
+        'font-weight: 900',
+        'color: #fde047',
+        'background: linear-gradient(90deg, #ec4899, #8b5cf6, #3b82f6)',
+        'padding: 10px 20px',
+        'border-radius: 16px',
+        'text-shadow: 3px 3px 0 #be185d, -1px -1px 0 #1e1b4b',
+        'letter-spacing: 1px',
+      ].join('; ')
     );
     console.log(
       '%cĐây là khu vực dành cho bộ phận kỹ thuật VICO. Việc sao chép hoặc dán mã lạ vào đây có thể làm lộ tài khoản và dữ liệu nội bộ (tấn công Self-XSS).',
