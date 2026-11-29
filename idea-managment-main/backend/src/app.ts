@@ -14,6 +14,7 @@ import a3ReportRoutes from './routes/a3ReportRoutes';
 import aiRoutes from './routes/aiRoutes';
 import importRoutes from './routes/importRoutes';
 import makeRoutes from './routes/makeRoutes';
+import { odooInternalRoutes, odooAdminSyncRoutes } from './routes/odooSyncRoutes';
 
 const app = express();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -71,6 +72,8 @@ app.use('/api/a3-reports', a3ReportRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/imports', importRoutes);
 app.use('/api/make', makeRoutes);
+app.use('/api/internal/odoo', odooInternalRoutes);
+app.use('/api/odoo-sync', odooAdminSyncRoutes);
 
 // 404 cho các đường dẫn API không tồn tại
 app.use('/api', (_req, res) => {
