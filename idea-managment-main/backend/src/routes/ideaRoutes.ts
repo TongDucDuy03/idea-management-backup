@@ -1,5 +1,5 @@
 import express from 'express';
-import { getAllIdeas, getPublicIdeas, createIdea, updateIdea, deleteIdea, updatePaymentStatus, getIdeaStats } from '../controllers/ideaController';
+import { getAllIdeas, getPublicIdeas, createIdea, updateIdea, deleteIdea, updatePaymentStatus, getIdeaStats, getIdeaHistory, getRecentIdeaHistory } from '../controllers/ideaController';
 import Idea from '../models/Idea';
 import { auth, requireRole } from '../middleware/auth';
 import { rateLimit } from '../middleware/rateLimit';
@@ -30,6 +30,7 @@ router.get('/public', rateLimit({ scope: 'public-ideas', windowMs: 60 * 1000, ma
 
 router.use(auth);
 router.get('/stats', getIdeaStats);
+router.get('/history/recent', requireRole('admin'), getRecentIdeaHistory);
 router.get('/', requireRole('admin'), getAllIdeas);
 router.get('/detail/code/:ideaCode', async (req, res, next) => {
   try {
@@ -38,6 +39,7 @@ router.get('/detail/code/:ideaCode', async (req, res, next) => {
     res.json(idea);
   } catch (error) { next(error); }
 });
+router.get('/:id/history', requireRole('admin'), getIdeaHistory);
 router.post('/admin', requireRole('admin'), createIdea);
 router.put('/:id', requireRole('admin'), updateIdea);
 router.delete('/:id', requireRole('admin'), deleteIdea);

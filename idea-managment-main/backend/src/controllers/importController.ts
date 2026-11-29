@@ -3,6 +3,13 @@ import { Request, Response } from 'express';
 import * as XLSX from 'xlsx';
 import ImportSession, { ImportRowStatus, IImportRow } from '../models/ImportSession';
 import Idea, { IdeaStatus, RewardStatus, RewardCalculationMethod } from '../models/Idea';
+import { AuthRequest } from '../middleware/auth';
+import {
+  buildActorFromRequest,
+  diffIdeaChanges,
+  recordIdeaHistoryBulk,
+  RecordIdeaHistoryInput,
+} from '../services/ideaHistoryService';
 
 // Mapping cột Excel → field hệ thống
 const DEFAULT_COLUMN_MAPPING: Record<string, string> = {
@@ -813,7 +820,7 @@ export const getImportSession = async (req: Request, res: Response) => {
 };
 
 // POST /api/imports/:id/commit
-export const commitImport = async (req: Request, res: Response) => {
+export const commitImport = async (req: AuthRequest, res: Response) => {
   try {
     const { selectedRowIndices, mode = 'patch' } = req.body; // mode: 'patch' | 'overwrite'
 
@@ -850,6 +857,8 @@ export const commitImport = async (req: Request, res: Response) => {
     let successCount = 0;
     let errorCount = 0;
     const errors: string[] = [];
+    const actor = buildActorFromRequest(req, { username: 'admin', role: 'system' });
+    const historyEntries: RecordIdeaHistoryInput[] = [];
 
     // Update từng idea
     for (const row of rowsToImport) {
@@ -861,6 +870,7 @@ export const commitImport = async (req: Request, res: Response) => {
           continue;
         }
 
+        const beforeObj = idea.toObject();
         const updateData: any = {};
         
         if (mode === 'patch') {
@@ -888,13 +898,36 @@ export const commitImport = async (req: Request, res: Response) => {
           // Nếu không phải merge thì replace (mặc định)
         }
 
+        const changes = diffIdeaChanges(beforeObj, { ...beforeObj, ...updateData });
+        if (changes.length > 0) {
+          updateData.updatedAt = new Date();
+          updateData.updatedBy = actor.username;
+        }
+
         await Idea.findByIdAndUpdate(idea._id, updateData, { runValidators: true });
+        if (changes.length > 0) {
+          historyEntries.push({
+            ideaId: idea._id,
+            ideaCode: idea.ideaCode,
+            action: 'import_update',
+            source: 'excel_import',
+            actor,
+            changes,
+            metadata: {
+              fileName: session.fileName,
+              importSessionId: String(session._id),
+              importMode: mode,
+            },
+          });
+        }
         successCount++;
       } catch (error: any) {
         errorCount++;
         errors.push(`Dòng ${row.rowIndex}: ${error.message}`);
       }
     }
+
+    await recordIdeaHistoryBulk(historyEntries);
 
     res.json({
       success: true,

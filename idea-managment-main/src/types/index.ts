@@ -83,6 +83,66 @@ export interface Idea {
   expectedCompletionDate?: Date; // Hạn dự kiến hoàn thành (dự kiến)
   netReserveStatus?: string; // Trạng thái duy trì/mở rộng
   reasonNote?: string; // Ghi chú lý do (Đăng/Huy)
+  updatedAt?: Date | string;
+  updatedBy?: string;
+}
+
+export type IdeaHistoryAction =
+  | 'create'
+  | 'update'
+  | 'payment_update'
+  | 'import_update'
+  | 'odoo_sync'
+  | 'delete'
+  | 'a3_update';
+
+export type IdeaHistorySource =
+  | 'public_submit'
+  | 'admin_create'
+  | 'admin_edit'
+  | 'payment_toggle'
+  | 'excel_import'
+  | 'odoo_sync'
+  | 'admin_delete'
+  | 'a3_report';
+
+export interface IdeaHistoryChange {
+  field: string;
+  label: string;
+  oldValue: any;
+  newValue: any;
+}
+
+export interface IdeaHistoryEntry {
+  _id: string;
+  ideaId: string;
+  ideaCode: string;
+  action: IdeaHistoryAction;
+  source: IdeaHistorySource;
+  actor: {
+    userId?: string;
+    username: string;
+    role?: 'admin' | 'viewer' | 'public' | 'system';
+    ip?: string;
+  };
+  changes: IdeaHistoryChange[];
+  summary: string;
+  metadata?: {
+    fileName?: string;
+    importSessionId?: string;
+    importMode?: 'patch' | 'overwrite';
+    voucherName?: string;
+    a3ReportId?: string;
+  };
+  createdAt: string;
+}
+
+export interface IdeaHistoryResponse {
+  items: IdeaHistoryEntry[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
 }
 
 export interface IdeaFormData {

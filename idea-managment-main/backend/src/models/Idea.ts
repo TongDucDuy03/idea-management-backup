@@ -61,6 +61,8 @@ export interface IIdea extends Document {
   expectedCompletionDate?: Date; // Hạn dự kiến hoàn thành (dự kiến)
   netReserveStatus?: string; // Trạng thái duy trì/mở rộng
   reasonNote?: string; // Ghi chú lý do (Dừng/Hủy)
+  updatedAt?: Date;
+  updatedBy?: string;
 }
 
 const IdeaSchema: Schema = new Schema({
@@ -108,6 +110,8 @@ const IdeaSchema: Schema = new Schema({
   expectedCompletionDate: { type: Date, required: false }, // Hạn dự kiến hoàn thành (dự kiến)
   netReserveStatus: { type: String, required: false }, // Trạng thái duy trì mở rộng
   reasonNote: { type: String, required: false }, // Ghi chú lý do (Đăng/Huy)
+  updatedAt: { type: Date, required: false },
+  updatedBy: { type: String, required: false },
 });
 
 // Index cho các trường thường dùng để lọc và sắp xếp.

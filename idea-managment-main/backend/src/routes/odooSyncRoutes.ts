@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import Idea, { IdeaStatus, RewardStatus } from '../models/Idea';
 import A3Report from '../models/A3Report';
 import { auth, requireRole } from '../middleware/auth';
+import { diffIdeaChanges, recordIdeaHistory } from '../services/ideaHistoryService';
 
 function isValidIntegrationToken(providedRaw: string | undefined): boolean {
   const expected = (process.env.ODOO_INTEGRATION_TOKEN || '').trim();
@@ -49,6 +50,7 @@ odooInternalRoutes.post('/sync-status', async (req: Request, res: Response) => {
       return res.status(404).json({ ok: false, message: 'Không tìm thấy ý tưởng tương ứng' });
     }
 
+    const beforeSnapshot = idea.toObject();
     const paid = Boolean(isPaid || state === 'paid');
     if (paid) {
       idea.isPaid = true;
@@ -76,7 +78,30 @@ odooInternalRoutes.post('/sync-status', async (req: Request, res: Response) => {
       }
     }
 
+    const changes = diffIdeaChanges(beforeSnapshot, idea);
+    if (changes.length > 0) {
+      idea.updatedAt = new Date();
+      idea.updatedBy = 'Odoo';
+    }
+
     await idea.save();
+
+    if (changes.length > 0) {
+      await recordIdeaHistory({
+        ideaId: idea._id,
+        ideaCode: idea.ideaCode,
+        action: 'odoo_sync',
+        source: 'odoo_sync',
+        actor: {
+          username: 'Odoo',
+          role: 'system',
+          ip: req.ip || undefined,
+        },
+        changes,
+        summary: `Đồng bộ chi thưởng từ Odoo${voucherName ? ` (${voucherName})` : ''}`,
+        metadata: voucherName ? { voucherName: String(voucherName) } : undefined,
+      });
+    }
     return res.json({
       ok: true,
       ideaCode: idea.ideaCode,

@@ -11,7 +11,8 @@
     "migrate:status": "ts-node src/scripts/migrateStatus.ts",
     "migrate:clean-base64": "ts-node src/scripts/migrateCleanBase64.ts",
     "manage-user": "ts-node src/scripts/manageUser.ts",
-    "test:security": "npm run build && node --test tests/security.test.cjs"
+    "test:security": "npm run build && node --test tests/security.test.cjs",
+    "test:history": "npm run build && node --test tests/ideaHistory.test.cjs"
   },
   "dependencies": {
     "@types/multer": "^2.0.0",

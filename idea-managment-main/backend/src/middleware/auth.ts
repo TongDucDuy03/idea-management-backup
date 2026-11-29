@@ -5,7 +5,7 @@ import Session from '../models/Session';
 import { sessionCookieName } from '../config/security';
 
 export interface AuthRequest extends Request {
-  user?: { userId: string; role: 'admin' | 'viewer' };
+  user?: { userId: string; username?: string; role: 'admin' | 'viewer' };
   session?: { id: string; csrfToken: string };
 }
 export const hashSessionToken = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -21,7 +21,7 @@ export const auth = async (req: AuthRequest, res: Response, next: NextFunction) 
   try {
     const session = await Session.findOne({ tokenHash: hashSessionToken(token), expiresAt: { $gt: new Date() } }).lean();
     if (!session) return res.status(401).json({ message: 'Phiên đăng nhập đã hết hạn' });
-    const user = await User.findById(session.userId).select('role isActive sessionVersion').lean();
+    const user = await User.findById(session.userId).select('username role isActive sessionVersion').lean();
     const role = user?.role || 'viewer';
     if (!user || user.isActive === false || (user.sessionVersion || 0) !== session.sessionVersion
         || !['admin', 'viewer'].includes(role)) {
@@ -34,7 +34,7 @@ export const auth = async (req: AuthRequest, res: Response, next: NextFunction) 
         return res.status(403).json({ message: 'Yêu cầu xác thực CSRF không hợp lệ' });
       }
     }
-    req.user = { userId: String(user._id), role };
+    req.user = { userId: String(user._id), username: user.username, role };
     req.session = { id: String(session._id), csrfToken: session.csrfToken };
     return next();
   } catch (error) { return next(error); }

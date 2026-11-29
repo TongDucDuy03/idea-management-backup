@@ -4,7 +4,9 @@ import { Request, Response } from 'express';
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
+import mongoose from 'mongoose';
 import Idea, { IIdea, IdeaStatus, RewardCalculationMethod } from '../models/Idea';
+import IdeaHistory from '../models/IdeaHistory';
 import { sendIdeaSubmittedEmail } from '../services/emailService';
 import { resolveUploadDir } from '../utils/uploadDir';
 import {
@@ -12,6 +14,12 @@ import {
   parseDataUrl,
   saveBase64ToFile,
 } from '../services/imageStorageService';
+import {
+  buildActorFromRequest,
+  diffIdeaChanges,
+  recordIdeaHistory,
+  sanitizeIdeaSnapshot,
+} from '../services/ideaHistoryService';
 
 /**
  * Các trường client được phép ghi khi cập nhật ý tưởng.
@@ -225,6 +233,20 @@ export const createIdea = async (req: AuthRequest, res: Response) => {
     });
 
     const savedIdea = await newIdea.save();
+
+    const actor = buildActorFromRequest(req, {
+      username: savedIdea.fullName?.trim() || 'Người nộp (công khai)',
+      role: 'public',
+    });
+    await recordIdeaHistory({
+      ideaId: savedIdea._id,
+      ideaCode: savedIdea.ideaCode,
+      action: 'create',
+      source: req.user ? 'admin_create' : 'public_submit',
+      actor,
+      changes: diffIdeaChanges({}, savedIdea),
+      summary: req.user ? 'Quản trị viên tạo ý tưởng mới' : 'Nộp ý tưởng mới (công khai)',
+    });
 
     // Fire-and-forget email (do not block response)
     sendIdeaSubmittedEmail(savedIdea as IIdea).catch((err) => {
@@ -444,7 +466,7 @@ export const getPublicIdeas = async (_req: Request, res: Response) => {
   }
 };
 
-export const updatePaymentStatus = async (req: Request, res: Response) => {
+export const updatePaymentStatus = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const { isPaid } = req.body;
@@ -453,14 +475,45 @@ export const updatePaymentStatus = async (req: Request, res: Response) => {
       return res.status(400).json({ message: 'Trường isPaid phải là kiểu boolean (true/false)' });
     }
 
+    const existing = await Idea.findById(id);
+    if (!existing) {
+      return res.status(404).json({ message: 'Không tìm thấy ý tưởng' });
+    }
+
+    const actor = buildActorFromRequest(req, { username: 'admin', role: 'system' });
+    const hasChanged = Boolean(existing.isPaid) !== isPaid;
+    const updatePayload: Record<string, any> = { isPaid };
+    if (hasChanged) {
+      updatePayload.updatedAt = new Date();
+      updatePayload.updatedBy = actor.username;
+    }
+
     const updatedIdea = await Idea.findByIdAndUpdate(
       id,
-      { isPaid },
+      updatePayload,
       { new: true }
     );
 
     if (!updatedIdea) {
       return res.status(404).json({ message: 'Không tìm thấy ý tưởng' });
+    }
+
+    if (hasChanged) {
+      await recordIdeaHistory({
+        ideaId: updatedIdea._id,
+        ideaCode: updatedIdea.ideaCode,
+        action: 'payment_update',
+        source: 'payment_toggle',
+        actor,
+        changes: [
+          {
+            field: 'isPaid',
+            label: 'Đã thanh toán',
+            oldValue: Boolean(existing.isPaid),
+            newValue: isPaid,
+          },
+        ],
+      });
     }
 
     res.json(updatedIdea);
@@ -471,7 +524,7 @@ export const updatePaymentStatus = async (req: Request, res: Response) => {
   }
 };
 
-export const updateIdea = async (req: Request, res: Response) => {
+export const updateIdea = async (req: AuthRequest, res: Response) => {
   const createdFiles: string[] = [];
   let persisted = false;
   try {
@@ -593,7 +646,18 @@ export const updateIdea = async (req: Request, res: Response) => {
       delete updateData.afterImage;
     }
 
+    const previewAfter: Record<string, any> = { ...existing.toObject(), ...updateData };
+    for (const unsetKey of Object.keys(unsetFields)) {
+      delete previewAfter[unsetKey];
+    }
+    const changes = diffIdeaChanges(existing, previewAfter);
+    const actor = buildActorFromRequest(req, { username: 'admin', role: 'system' });
+
     const updateQuery: any = { ...updateData };
+    if (changes.length > 0) {
+      updateQuery.updatedAt = new Date();
+      updateQuery.updatedBy = actor.username;
+    }
     if (Object.keys(unsetFields).length > 0) {
       updateQuery.$unset = unsetFields;
     }
@@ -609,6 +673,17 @@ export const updateIdea = async (req: Request, res: Response) => {
 
     persisted = true;
     await Promise.all([...filesToDelete].map(deleteFileIfLocal));
+
+    if (changes.length > 0) {
+      await recordIdeaHistory({
+        ideaId: idea._id,
+        ideaCode: idea.ideaCode,
+        action: 'update',
+        source: 'admin_edit',
+        actor,
+        changes,
+      });
+    }
 
     // Transform response với image URLs
     const assetBaseUrl = configuredAssetBaseUrl();
@@ -627,7 +702,7 @@ export const updateIdea = async (req: Request, res: Response) => {
   }
 };
 
-export const deleteIdea = async (req: Request, res: Response) => {
+export const deleteIdea = async (req: AuthRequest, res: Response) => {
   try {
     const idea = await Idea.findById(req.params.id);
     if (!idea) {
@@ -654,11 +729,93 @@ export const deleteIdea = async (req: Request, res: Response) => {
       deleteFileIfLocal(idea.afterImagePath),
     ]);
 
+    const snapshot = sanitizeIdeaSnapshot(idea);
     await Idea.findByIdAndDelete(req.params.id);
+
+    await recordIdeaHistory({
+      ideaId: idea._id,
+      ideaCode: idea.ideaCode,
+      action: 'delete',
+      source: 'admin_delete',
+      actor: buildActorFromRequest(req, { username: 'admin', role: 'system' }),
+      summary: `Xóa ý tưởng ${idea.ideaCode}`,
+      metadata: { snapshot },
+    });
+
     res.json({ message: 'Đã xóa ý tưởng thành công' });
   } catch (error: any) {
     if (error?.name === 'ValidationError' || error?.name === 'CastError') return res.status(400).json({ message: 'Dữ liệu không hợp lệ' });
     console.error('[IDEA] Error deleting idea:', error);
     res.status(500).json({ message: 'Lỗi server' });
+  }
+};
+
+export const getIdeaHistory = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'ID ý tưởng không hợp lệ' });
+    }
+
+    const page = Math.max(1, Number.parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(String(req.query.limit || '20'), 10) || 20));
+    const filter = { ideaId: new mongoose.Types.ObjectId(id) };
+
+    const [items, total] = await Promise.all([
+      IdeaHistory.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      IdeaHistory.countDocuments(filter),
+    ]);
+
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit) || 1,
+    });
+  } catch (error: any) {
+    console.error('[IDEA] Error fetching idea history:', error);
+    return res.status(500).json({ message: 'Không thể tải lịch sử chỉnh sửa' });
+  }
+};
+
+export const getRecentIdeaHistory = async (req: AuthRequest, res: Response) => {
+  try {
+    const page = Math.max(1, Number.parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(String(req.query.limit || '20'), 10) || 20));
+    const filter: Record<string, any> = {};
+
+    if (typeof req.query.action === 'string' && req.query.action.trim()) {
+      filter.action = req.query.action.trim();
+    }
+    if (typeof req.query.ideaCode === 'string' && req.query.ideaCode.trim()) {
+      filter.ideaCode = { $regex: escapeRegExp(req.query.ideaCode.trim().slice(0, 80)), $options: 'i' };
+    }
+
+    const [items, total] = await Promise.all([
+      IdeaHistory.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      IdeaHistory.countDocuments(filter),
+    ]);
+
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit) || 1,
+    });
+  } catch (error: any) {
+    console.error('[IDEA] Error fetching recent idea history:', error);
+    return res.status(500).json({ message: 'Không thể tải lịch sử hoạt động' });
   }
 };

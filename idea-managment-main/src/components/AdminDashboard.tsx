@@ -38,7 +38,9 @@ import {
   AccordionSummary,
   AccordionDetails,
   Collapse,
-  Fab
+  Fab,
+  Tabs,
+  Tab
 } from '@mui/material';
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import {
@@ -57,10 +59,12 @@ import {
   Delete as DeleteIcon,
   FileDownload as FileDownloadIcon,
   Upload as UploadIcon,
-  Add as AddIcon
+  Add as AddIcon,
+  History as HistoryIcon
 } from '@mui/icons-material';
 import { Idea, IdeaStatus, IdeaStatusLabels, RewardStatus, RewardStatusLabels, RewardCalculationMethod, RewardCalculationMethodLabels } from '../types';
 import IdeaDialog from './IdeaDialog';
+import IdeaHistoryTimeline from './IdeaHistoryTimeline';
 import ExportReportDialog from './ExportReportDialog';
 import ImageLightbox from './ImageLightbox';
 import RewardStatusDialog from './RewardStatusDialog';
@@ -87,6 +91,9 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
   // Hồ sơ chi tiết dùng chung cho mobile và desktop
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [selectedIdeaForDetail, setSelectedIdeaForDetail] = useState<Idea | null>(null);
+  const [detailTab, setDetailTab] = useState<'detail' | 'history'>('detail');
+  const [detailHistoryTotal, setDetailHistoryTotal] = useState<number | null>(null);
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
   // Mặc định ưu tiên bảng tóm tắt; người dùng vẫn có thể chuyển về bảng đầy đủ.
   const [tableViewPreset, setTableViewPreset] = useState<TableViewPreset>(() => {
@@ -324,7 +331,13 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
     try {
       const response = await api.get(isViewOnly ? '/ideas/public' : '/ideas');
       const raw = response.data;
-      setIdeas(Array.isArray(raw) ? raw : (raw.ideas || raw.data || []));
+      const list: Idea[] = Array.isArray(raw) ? raw : (raw.ideas || raw.data || []);
+      setIdeas(list);
+      setHistoryRefreshKey(prev => prev + 1);
+      setSelectedIdeaForDetail(prev => {
+        if (!prev) return prev;
+        return list.find(item => item._id === prev._id) || prev;
+      });
     } catch (error: any) {
       if (error.response?.status === 401) navigate('/login');
       else setError('Không thể tải dữ liệu ý tưởng');
@@ -1568,8 +1581,10 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
     setLightboxTitle('');
   };
 
-  const openIdeaDetails = (idea: Idea) => {
+  const openIdeaDetails = (idea: Idea, initialTab: 'detail' | 'history' = 'detail') => {
     setSelectedIdeaForDetail(idea);
+    setDetailTab(isViewOnly ? 'detail' : initialTab);
+    setDetailHistoryTotal(null);
     setDetailModalOpen(true);
   };
 
@@ -2264,7 +2279,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         {
           field: 'actions',
           headerName: 'Thao tác',
-          width: 124,
+          width: 156,
           sortable: false,
           renderCell: (params: any) => (
             <Box sx={{ display: 'flex', alignItems: 'center' }}>
@@ -2273,11 +2288,24 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                   color="default"
                   onClick={(event) => {
                     event.stopPropagation();
-                    openIdeaDetails(params.row);
+                    openIdeaDetails(params.row, 'detail');
                   }}
                   size="small"
                 >
                   <VisibilityIcon />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="Xem lịch sử chỉnh sửa">
+                <IconButton
+                  color="info"
+                  aria-label="Xem lịch sử chỉnh sửa"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openIdeaDetails(params.row, 'history');
+                  }}
+                  size="small"
+                >
+                  <HistoryIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
               <Tooltip title="Sửa">
@@ -3118,11 +3146,22 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                                 startIcon={<VisibilityIcon />}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setSelectedIdeaForDetail(idea);
-                                  setDetailModalOpen(true);
+                                  openIdeaDetails(idea, 'detail');
                                 }}
                               >
                                 Xem
+                              </Button>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                color="info"
+                                startIcon={<HistoryIcon />}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openIdeaDetails(idea, 'history');
+                                }}
+                              >
+                                Lịch sử
                               </Button>
                               <Button
                                 size="small"
@@ -3426,8 +3465,43 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
             <CloseIcon />
           </IconButton>
         </Box>
+        {!isViewOnly && selectedIdeaForDetail && (
+          <Box sx={{ backgroundColor: '#fff', borderBottom: '1px solid #e2e8f0', px: 2 }}>
+            <Tabs
+              value={detailTab}
+              onChange={(_e, value) => setDetailTab(value)}
+              variant="fullWidth"
+            >
+              <Tab value="detail" label="Thông tin chi tiết" sx={{ textTransform: 'none', fontWeight: 700 }} />
+              <Tab
+                value="history"
+                label={
+                  <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                    <HistoryIcon sx={{ fontSize: 17 }} />
+                    <span>Lịch sử chỉnh sửa</span>
+                    {detailHistoryTotal !== null && (
+                      <Chip
+                        size="small"
+                        label={detailHistoryTotal}
+                        sx={{ height: 18, fontSize: '0.7rem', fontWeight: 700 }}
+                      />
+                    )}
+                  </Box>
+                }
+                sx={{ textTransform: 'none', fontWeight: 700 }}
+              />
+            </Tabs>
+          </Box>
+        )}
         <DialogContent dividers sx={{ flex: 1, px: { xs: 2, sm: 2.5 } }}>
-          {selectedIdeaForDetail && (
+          {selectedIdeaForDetail && (!isViewOnly && detailTab === 'history' ? (
+            <IdeaHistoryTimeline
+              ideaId={selectedIdeaForDetail._id}
+              active={detailModalOpen && detailTab === 'history'}
+              refreshKey={historyRefreshKey}
+              onTotalChange={setDetailHistoryTotal}
+            />
+          ) : (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               {/* Header Info */}
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1 }}>
@@ -3442,6 +3516,21 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                   <Typography variant="body2" color="text.secondary">
                     {selectedIdeaForDetail.department || 'N/A'}
                   </Typography>
+                  {!isViewOnly && (selectedIdeaForDetail.updatedBy || selectedIdeaForDetail.updatedAt) && (
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                      Cập nhật gần nhất
+                      {selectedIdeaForDetail.updatedBy ? ` bởi ${selectedIdeaForDetail.updatedBy}` : ''}
+                      {selectedIdeaForDetail.updatedAt
+                        ? ` lúc ${new Date(selectedIdeaForDetail.updatedAt).toLocaleString('vi-VN', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}`
+                        : ''}
+                    </Typography>
+                  )}
                 </Box>
                 <StatusCell row={selectedIdeaForDetail} />
               </Box>
@@ -3634,7 +3723,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                 </Accordion>
               )}
             </Box>
-          )}
+          ))}
         </DialogContent>
         {!isViewOnly && (
           <DialogActions sx={{ p: 2, gap: 1 }}>
