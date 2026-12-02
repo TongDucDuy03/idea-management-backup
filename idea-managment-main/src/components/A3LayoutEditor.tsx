@@ -18,7 +18,6 @@ import {
   AutoFixHigh,
   Close,
   Download,
-  Send as SendIcon,
   DragIndicator,
   RestartAlt,
   Save,
@@ -26,7 +25,6 @@ import {
 import { reportFileName } from '../utils/reportFileName';
 import { safeImageSource } from '../utils/safeHtml';
 import { Idea } from '../types';
-import api from '../api/config';
 
 type SectionKey =
   | 'currentSituation'
@@ -286,7 +284,6 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
   const [selectedSection, setSelectedSection] = useState<SectionKey>('currentSituation');
   const [draggedSection, setDraggedSection] = useState<SectionKey | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [sendingOdoo, setSendingOdoo] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
@@ -495,9 +492,9 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
     }
   };
 
-  const handleExport = async (mode: 'download' | 'odoo' = 'download') => {
+  const handleExport = async () => {
     if (!canvasRef.current) return;
-    if (mode === 'odoo') { setSendingOdoo(true); } else { setExporting(true); }
+    setExporting(true);
     setError('');
     setMessage('');
     let restoreCanvasColors: () => void = () => undefined;
@@ -577,40 +574,19 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
         undefined,
         'FAST'
       );
-      const targetFilename = filename || reportFileName(idea.fullName, idea.ideaCode || idea._id);
-      if (mode === 'odoo') {
-        const a3PdfBase64 = pdf.output('datauristring');
-        const resp = await api.post(`/odoo-sync/push/${encodeURIComponent(idea._id || idea.ideaCode)}`, {
-          a3PdfBase64,
-          a3PdfFilename: targetFilename.endsWith('.pdf') ? targetFilename : `${targetFilename}.pdf`,
-          rewardType: 'reward_20',
-        });
-        const actionText = resp.data?.odoo?.action === 'skipped'
-          ? 'Hồ sơ này đã có trên Odoo và đang xử lý ký/chi.'
-          : 'Đã gửi hồ sơ & PDF A3 sang Odoo thành công (sẵn sàng trình ký sign_oca).';
-        setMessage(actionText);
-      } else {
-        pdf.save(targetFilename);
-        setMessage('Đã lưu và xuất PDF đúng theo bố cục đang xem.');
-      }
-    } catch (exportError: any) {
-      console.error('A3 layout export/sync error:', exportError);
-      const detail = exportError?.response?.data?.message
-        || (exportError instanceof Error ? exportError.message : String(exportError));
-      setError(mode === 'odoo'
-        ? `Không thể gửi sang Odoo: ${detail || 'Vui lòng thử lại.'}`
-        : `Không thể xuất PDF: ${detail || 'Vui lòng thử lại.'}`);
+      pdf.save(filename || reportFileName(idea.fullName, idea.ideaCode || idea._id));
+      setMessage('Đã lưu và xuất PDF đúng theo bố cục đang xem.');
+    } catch (exportError) {
+      console.error('A3 layout export error:', exportError);
+      const detail = exportError instanceof Error
+        ? exportError.message
+        : String(exportError);
+      setError(`Không thể xuất PDF: ${detail || 'Vui lòng thử lại.'}`);
     } finally {
       restoreCanvasColors();
-      if (mode === 'odoo') {
-        setSendingOdoo(false);
-      } else {
-        setExporting(false);
-      }
+      setExporting(false);
     }
   };
-
-  const handleSendToOdoo = () => handleExport('odoo');
 
   const selectedMeta = SECTION_META[selectedSection];
   const selectedStyle = layout.styles[selectedSection];
@@ -792,19 +768,10 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
           <Button
             variant="contained"
             startIcon={<Download />}
-            disabled={exporting || sendingOdoo}
-            onClick={() => handleExport('download')}
+            disabled={exporting}
+            onClick={handleExport}
           >
             {exporting ? 'Đang xử lý...' : 'Lưu và xuất PDF'}
-          </Button>
-          <Button
-            variant="contained"
-            color="success"
-            startIcon={<SendIcon />}
-            disabled={exporting || sendingOdoo}
-            onClick={handleSendToOdoo}
-          >
-            {sendingOdoo ? 'Đang gửi Odoo...' : 'Gửi sang Odoo ký duyệt'}
           </Button>
         </Box>
 
