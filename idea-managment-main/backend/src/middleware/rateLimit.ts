@@ -18,6 +18,8 @@ export interface RateLimitOptions {
   message?: string;
   /** Cách xác định "ai" đang gọi. Mặc định theo IP. */
   keyGenerator?: (req: Request) => string;
+  /** Nếu true, không tính request trả về status < 400 vào hạn mức (dùng cho login chống brute-force). */
+  skipSuccessfulRequests?: boolean;
 }
 
 /**
@@ -25,7 +27,7 @@ export interface RateLimitOptions {
  * Development mặc định dùng bộ nhớ; RATE_LIMIT_STORE=mongo bật store dùng chung.
  */
 export function rateLimit(options: RateLimitOptions) {
-  const { windowMs, max, message, keyGenerator } = options;
+  const { windowMs, max, message, keyGenerator, skipSuccessfulRequests = false } = options;
   if (!Number.isSafeInteger(windowMs) || windowMs <= 0 || !Number.isSafeInteger(max) || max <= 0) {
     throw new Error('Rate limit windowMs and max must be positive integers');
   }
@@ -67,6 +69,13 @@ export function rateLimit(options: RateLimitOptions) {
           res.setHeader('Retry-After', String(retryAfter));
           return res.status(429).json({ message: message || 'Quá nhiều yêu cầu. Vui lòng thử lại sau.', retryAfterSeconds: retryAfter });
         }
+        if (skipSuccessfulRequests) {
+          res.on('finish', () => {
+            if (res.statusCode < 400) {
+              RateBucket.updateOne({ _id: id, count: { $gt: 0 } }, { $inc: { count: -1 } }).catch(() => { });
+            }
+          });
+        }
         return next();
       } catch (error) {
         console.error('[RATE LIMIT] Counter unavailable');
@@ -76,7 +85,13 @@ export function rateLimit(options: RateLimitOptions) {
     const record = store.get(key);
 
     if (!record || now - record.windowStart > windowMs) {
-      store.set(key, { count: 1, windowStart: now });
+      const nextRec = { count: 1, windowStart: now };
+      store.set(key, nextRec);
+      if (skipSuccessfulRequests) {
+        res.on('finish', () => {
+          if (res.statusCode < 400 && nextRec.count > 0) nextRec.count -= 1;
+        });
+      }
       return next();
     }
 
@@ -90,6 +105,11 @@ export function rateLimit(options: RateLimitOptions) {
     }
 
     record.count += 1;
+    if (skipSuccessfulRequests) {
+      res.on('finish', () => {
+        if (res.statusCode < 400 && record.count > 0) record.count -= 1;
+      });
+    }
     return next();
   };
 }

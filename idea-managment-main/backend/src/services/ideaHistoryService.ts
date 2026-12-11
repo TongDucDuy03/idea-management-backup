@@ -23,6 +23,7 @@ export const IDEA_FIELD_LABELS: Record<string, string> = {
   expectedCompletionDate: 'Hạn dự kiến hoàn thành',
   netReserveStatus: 'Trạng thái duy trì/mở rộng',
   reasonNote: 'Ghi chú lý do',
+  laborType: 'Phân loại lao động',
   note: 'Ghi chú',
   benefitValue: 'Giá trị làm lợi',
   rewardAmount: 'Tiền thưởng',

@@ -347,3 +347,116 @@ test('static robots, HTML meta and nginx configs enforce AI crawler blocking and
   assert.match(nginxConf, /\$uri\s*=\s*\/robots\.txt/);
   assert.match(nginxConf, /return\s+403;/);
 });
+
+test('public race-data endpoint returns normalized CT.QD.01 payload without private fields', async () => {
+  await Idea.create([
+    {
+      ideaCode: 'RACE-001',
+      fullName: 'Tuấn Tú',
+      department: 'PX Đúc 2',
+      idea: 'Sensitive detail text',
+      note: 'Internal admin note',
+      rewardAmount: 500000,
+      benefitValue: 2000000,
+      status: 'DONE',
+      submissionDate: new Date('2026-11-10T02:00:00.000Z'),
+    },
+    {
+      ideaCode: 'RACE-002',
+      fullName: 'Nguyễn Văn A',
+      department: 'Tổ liệu',
+      idea: 'Another detail',
+      status: 'KHONG_PHU_HOP',
+      submissionDate: new Date('2026-11-11T10:00:00.000Z'),
+    },
+    {
+      ideaCode: 'RACE-003',
+      fullName: 'Trần Thị B',
+      department: 'Ban Giám đốc',
+      idea: 'Excluded non-KPI unit',
+      status: 'TRIEN_KHAI',
+      submissionDate: new Date('2026-11-12T05:00:00.000Z'),
+    },
+  ]);
+
+  const response = await request('/api/ideas/race-data');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const payload = await response.json();
+  const rawText = JSON.stringify(payload);
+
+  assert.equal(payload.units.length, 18);
+  assert.equal(payload.total_ideas, 2);
+  assert.equal(payload.max_idea_date, '2026-11-11');
+  assert.equal(payload.ideas.length, 2);
+
+  // Tuple: [date, unit_idx, author, is_kpi, is_ht]
+  assert.deepEqual(payload.ideas[0], ['2026-11-10', 0, 'Nguyễn Tuấn Tú', 1, 1]);
+  assert.deepEqual(payload.ideas[1], ['2026-11-11', 11, 'Nguyễn Văn A', 0, 0]);
+
+  assert.equal(rawText.includes('Sensitive detail text'), false);
+  assert.equal(rawText.includes('Internal admin note'), false);
+  assert.equal(rawText.includes('500000'), false);
+  assert.equal(rawText.includes('2000000'), false);
+});
+
+test('public race-data endpoint parses Google Sheet CSV with caching and manual refresh', async () => {
+  const http = require('node:http');
+  const { clearRaceDataCache } = require('../dist/services/raceDataService');
+
+  let fetchCount = 0;
+  let currentCsv = [
+    '\uFEFF"Mã ý tưởng","Ngày gửi","Đơn vị","Họ và tên","Trạng thái"',
+    '"GS-001","11/10/2026 08:30:00","PX Đúc 2","Tuấn Tú","Hoàn thành"',
+    '"GS-002","25/11/2026","Tổ liệu","Mai Hòa, Đoàn Văn Ân","Không phù hợp"',
+    '"GS-003","11/12/2026","Ban Giám đốc","Lãnh đạo","Triển khai"',
+  ].join('\r\n');
+
+  const sheetServer = await new Promise((resolve) => {
+    const srv = http.createServer((_req, res) => {
+      fetchCount += 1;
+      res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8' });
+      res.end(currentCsv);
+    });
+    srv.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+
+  const prevUrl = process.env.RACE_GSHEET_CSV_URL;
+  const prevTtl = process.env.RACE_GSHEET_CACHE_TTL_MS;
+  clearRaceDataCache();
+
+  try {
+    process.env.RACE_GSHEET_CSV_URL = `http://127.0.0.1:${sheetServer.address().port}/sheet.csv`;
+    process.env.RACE_GSHEET_CACHE_TTL_MS = '60000';
+
+    const r1 = await request('/api/ideas/race-data');
+    assert.equal(r1.status, 200);
+    assert.equal(r1.headers.get('cache-control'), 'no-store');
+    const p1 = await r1.json();
+    assert.equal(p1.source, 'gsheet');
+    assert.equal(p1.total_ideas, 2);
+    assert.deepEqual(p1.ideas[0], ['2026-11-10', 0, 'Nguyễn Tuấn Tú', 1, 1]);
+    assert.deepEqual(p1.ideas[1], ['2026-11-25', 11, 'Mai Hòa, Đoàn Văn Ân', 0, 0]);
+    assert.equal(fetchCount, 1);
+
+    // Second request uses in-memory cache
+    const r2 = await request('/api/ideas/race-data');
+    assert.equal(r2.status, 200);
+    assert.equal(fetchCount, 1);
+
+    // Manual refresh (?refresh=1) bypasses cache and sees updated CSV
+    currentCsv += '\r\n"GS-004","11/28/2026","Phòng Kế hoạch","Trần C","Triển khai"';
+    const r3 = await request('/api/ideas/race-data?refresh=1');
+    assert.equal(r3.status, 200);
+    const p3 = await r3.json();
+    assert.equal(p3.total_ideas, 3);
+    assert.equal(fetchCount, 2);
+  } finally {
+    clearRaceDataCache();
+    if (prevUrl === undefined) delete process.env.RACE_GSHEET_CSV_URL;
+    else process.env.RACE_GSHEET_CSV_URL = prevUrl;
+    if (prevTtl === undefined) delete process.env.RACE_GSHEET_CACHE_TTL_MS;
+    else process.env.RACE_GSHEET_CACHE_TTL_MS = prevTtl;
+    await new Promise((resolve) => sheetServer.close(resolve));
+  }
+});

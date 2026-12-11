@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Box,
@@ -13,7 +13,6 @@ import {
   CardContent,
   Divider,
   Tooltip,
-  Chip,
   Menu,
   MenuItem,
   Select,
@@ -38,1386 +37,736 @@ import {
   AccordionSummary,
   AccordionDetails,
   Collapse,
-  Fab,
   Tabs,
-  Tab
+  Tab,
+  InputAdornment,
+  Chip,
 } from '@mui/material';
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import {
-  BarChart as BarChartIcon,
   ViewList as ViewListIcon,
   ViewModule as ViewModuleIcon,
   FilterList as FilterListIcon,
   ExpandMore as ExpandMoreIcon,
   ExpandLess as ExpandLessIcon,
   Close as CloseIcon,
-  Person as PersonIcon,
-  Business as BusinessIcon,
-  CalendarToday as CalendarTodayIcon,
-  Visibility as VisibilityIcon,
-  Edit as EditIcon,
-  Delete as DeleteIcon,
+  VisibilityOutlined as VisibilityOutlinedIcon,
+  EditOutlined as EditOutlinedIcon,
+  DeleteOutline as DeleteOutlineIcon,
   FileDownload as FileDownloadIcon,
   Upload as UploadIcon,
   Add as AddIcon,
-  History as HistoryIcon
+  History as HistoryIcon,
+  MoreHoriz as MoreHorizIcon,
+  OpenInNew as OpenInNewIcon,
+  ViewColumn as ViewColumnIcon,
+  Search as SearchIcon,
+  KeyboardArrowDown as KeyboardArrowDownIcon,
+  KeyboardArrowUp as KeyboardArrowUpIcon,
+  EmojiEvents as EmojiEventsIcon,
 } from '@mui/icons-material';
-import { Idea, IdeaStatus, IdeaStatusLabels, RewardStatus, RewardStatusLabels, RewardCalculationMethod, RewardCalculationMethodLabels } from '../types';
+import {
+  Idea,
+  IdeaStatus,
+  IdeaStatusLabels,
+  RewardStatus,
+  RewardStatusLabels,
+  RewardCalculationMethod,
+  RewardCalculationMethodLabels,
+} from '../types';
 import IdeaDialog from './IdeaDialog';
 import IdeaHistoryTimeline from './IdeaHistoryTimeline';
 import ExportReportDialog from './ExportReportDialog';
 import ImageLightbox from './ImageLightbox';
 import RewardStatusDialog from './RewardStatusDialog';
 import ImportDialog from './ImportDialog';
-import api, { clearSession, logout } from '../api/config';
+import RaceConfigDialog from './RaceConfigDialog';
+import api, { clearSession } from '../api/config';
+import {
+  parseCleanIdeaPreview,
+  formatCleanIdeaDetailText,
+  toVietnamDateStr,
+} from '../utils/ideaTextParser';
+
+// ==========================================
+// Module-level Constants & Pure Helpers
+// ==========================================
 
 interface AdminDashboardProps {
-  // Chế độ chỉ xem (dùng cho /admin-view từ statistics-view)
   isViewOnly?: boolean;
 }
 
 type TableViewPreset = 'overview' | 'implementation' | 'reward' | 'all' | 'custom';
 
-const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) => {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
-  const isSmallMobile = useMediaQuery(theme.breakpoints.down('sm'));
+export type ImplementationStatusValue =
+  | ''
+  | 'Đề xuất mới'
+  | 'Xem xét'
+  | 'Phê duyệt'
+  | 'Phản hồi phê duyệt'
+  | 'Đang triển khai'
+  | 'Lập báo cáo A3'
+  | 'Phê duyệt khen thưởng'
+  | 'Đã khen thưởng'
+  | 'Không đạt';
 
-  // Mobile view mode: 'cards' or 'table'
-  const [mobileViewMode, setMobileViewMode] = useState<'cards' | 'table'>('cards');
+const IMPLEMENTATION_STATUS_OPTIONS: Exclude<ImplementationStatusValue, ''>[] = [
+  'Đề xuất mới',
+  'Xem xét',
+  'Phê duyệt',
+  'Phản hồi phê duyệt',
+  'Đang triển khai',
+  'Lập báo cáo A3',
+  'Phê duyệt khen thưởng',
+  'Đã khen thưởng',
+  'Không đạt',
+];
 
-  // Hồ sơ chi tiết dùng chung cho mobile và desktop
-  const [detailModalOpen, setDetailModalOpen] = useState(false);
-  const [selectedIdeaForDetail, setSelectedIdeaForDetail] = useState<Idea | null>(null);
-  const [detailTab, setDetailTab] = useState<'detail' | 'history'>('detail');
-  const [detailHistoryTotal, setDetailHistoryTotal] = useState<number | null>(null);
-  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
+const EMPTY_REWARD_STATUSES: RewardStatus[] = [];
 
-  // Mặc định ưu tiên bảng tóm tắt; người dùng vẫn có thể chuyển về bảng đầy đủ.
-  const [tableViewPreset, setTableViewPreset] = useState<TableViewPreset>(() => {
-    if (isViewOnly) return 'overview';
-    const savedPreset = localStorage.getItem('admin_table_view_preset') as TableViewPreset | null;
-    return savedPreset && ['overview', 'implementation', 'reward', 'all', 'custom'].includes(savedPreset)
-      ? savedPreset
-      : 'overview';
+const REWARD_FORM_URL =
+  'https://docs.google.com/forms/d/e/1FAIpQLScTqJZj1hTAM8WfUBgDOpeRjeowezkSnkM6PZB3l8MxmIidIw/viewform';
+const REWARD_SHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1rRjAAa-mq4txuOYFD3rbTDB-eMJx4wJcpop0uG0OtN8/edit?gid=1257837877#gid=1257837877';
+
+const ALL_COLUMN_FIELDS = [
+  'ideaCode',
+  'fullName',
+  'department',
+  'idea',
+  'solution',
+  'benefit',
+  'benefitOutcome',
+  'resourcesUsed',
+  'calculationDescription',
+  'scalingOpportunity',
+  'beforeImage',
+  'afterImage',
+  'status',
+  'rewardStatuses',
+  'submissionDate',
+  'implementationDepartment',
+  'note',
+  'benefitValue',
+  'rewardAmount',
+  'rewardApprovalDate',
+  'rewardCalculationMethod',
+  'implementationStatus',
+  'expectedCompletionDate',
+  'netReserveStatus',
+  'reasonNote',
+  'actions',
+] as const;
+
+const GROUPED_COLUMN_FIELDS = [
+  'submitterSummary',
+  'ideaSummary',
+  'implementationSummary',
+  'valueSummary',
+] as const;
+
+const ALL_GRID_COLUMN_FIELDS = [...ALL_COLUMN_FIELDS, ...GROUPED_COLUMN_FIELDS];
+
+const VIEW_ONLY_FIELDS = new Set<string>([
+  'ideaCode',
+  'fullName',
+  'department',
+  'idea',
+  'status',
+  'rewardStatuses',
+  'rewardCalculationMethod',
+  'beforeImage',
+  'afterImage',
+  'note',
+]);
+
+const COLUMN_MENU_LABELS: Record<string, string> = {
+  ideaCode: 'Mã ý tưởng',
+  fullName: 'Họ và tên',
+  department: 'Đơn vị',
+  idea: 'Ý tưởng',
+  solution: 'Thực trạng',
+  benefit: 'Giải pháp',
+  benefitOutcome: 'Lợi ích mang lại',
+  resourcesUsed: 'Nguồn lực sử dụng',
+  calculationDescription: 'Mô tả cách tính',
+  scalingOpportunity: 'Cơ hội nhân rộng phát triển',
+  beforeImage: 'Hình ảnh trước',
+  afterImage: 'Hình ảnh sau',
+  status: 'Trạng thái',
+  rewardStatuses: 'Tình trạng khen thưởng',
+  submissionDate: 'Thời gian nộp',
+  implementationDepartment: 'Phòng ban triển khai',
+  note: 'Ghi chú',
+  benefitValue: 'Giá trị làm lợi (VND)',
+  rewardAmount: 'Tiền thưởng (VND)',
+  rewardApprovalDate: 'Ngày duyệt khen thưởng',
+  rewardCalculationMethod: 'Phương thức tính thưởng',
+  implementationStatus: 'Trạng thái triển khai',
+  expectedCompletionDate: 'Hạn dự kiến hoàn thành',
+  netReserveStatus: 'Trạng thái duy trì/mở rộng',
+  reasonNote: 'Ghi chú lý do (Dừng/Hủy)',
+  actions: 'Thao tác',
+};
+
+interface BadgeTone {
+  dot: string;
+  bg: string;
+  text: string;
+  border: string;
+}
+
+// 6 Semantic Status Tone Groups (VICO Precision Design System)
+const SEMANTIC_TONES = {
+  inbox: { dot: '#2563EB', bg: '#EFF6FF', text: '#1E40AF', border: '#BFDBFE' },
+  review: { dot: '#D97706', bg: '#FFFBEB', text: '#92400E', border: '#FDE68A' },
+  execution: { dot: '#0284C7', bg: '#F0F9FF', text: '#075985', border: '#BAE6FD' },
+  success: { dot: '#059669', bg: '#ECFDF5', text: '#065F46', border: '#A7F3D0' },
+  archived: { dot: '#64748B', bg: '#F8FAFC', text: '#334155', border: '#CBD5E1' },
+  rejected: { dot: '#DC2626', bg: '#FEF2F2', text: '#991B1B', border: '#FECACA' },
+} as const;
+
+const STATUS_TONES: Record<IdeaStatus, BadgeTone> = {
+  [IdeaStatus.DE_NGHI_MOI]: SEMANTIC_TONES.inbox,
+  [IdeaStatus.XEM_XET]: SEMANTIC_TONES.review,
+  [IdeaStatus.CHO_PHE_DUYET]: SEMANTIC_TONES.review,
+  [IdeaStatus.TRIEN_KHAI]: SEMANTIC_TONES.execution,
+  [IdeaStatus.BAO_CAO_A3]: SEMANTIC_TONES.execution,
+  [IdeaStatus.KHEN_THUONG]: SEMANTIC_TONES.success,
+  [IdeaStatus.DONE]: SEMANTIC_TONES.success,
+  [IdeaStatus.LUU_Y_TUONG]: SEMANTIC_TONES.archived,
+  [IdeaStatus.KHONG_PHU_HOP]: SEMANTIC_TONES.rejected,
+  [IdeaStatus.REJECTED]: SEMANTIC_TONES.rejected,
+};
+
+const getImplementationStatusTone = (status: string): BadgeTone => {
+  switch (status) {
+    case 'Đề xuất mới':
+      return SEMANTIC_TONES.inbox;
+    case 'Xem xét':
+    case 'Phản hồi phê duyệt':
+      return SEMANTIC_TONES.review;
+    case 'Phê duyệt':
+    case 'Đang triển khai':
+    case 'Lập báo cáo A3':
+      return SEMANTIC_TONES.execution;
+    case 'Phê duyệt khen thưởng':
+    case 'Đã khen thưởng':
+      return SEMANTIC_TONES.success;
+    case 'Không đạt':
+      return SEMANTIC_TONES.rejected;
+    default:
+      return SEMANTIC_TONES.archived;
+  }
+};
+
+const normalizeIdeaStatus = (rawStatus: unknown): IdeaStatus => {
+  if (Object.values(IdeaStatus).includes(rawStatus as IdeaStatus)) {
+    return rawStatus as IdeaStatus;
+  }
+  const statusStr = String(rawStatus || '');
+  if (statusStr === 'pending') return IdeaStatus.DE_NGHI_MOI;
+  if (statusStr === 'rejected') return IdeaStatus.REJECTED;
+  if (statusStr === 'noted') return IdeaStatus.LUU_Y_TUONG;
+  if (statusStr === 'approved') return IdeaStatus.TRIEN_KHAI;
+  return IdeaStatus.DE_NGHI_MOI;
+};
+
+const normalizeSearchText = (text: string): string =>
+  (text || '')
+    .toLowerCase()
+    .replace(/đ/g, 'd')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+const parseFieldFromIdea = (ideaText: string | undefined, key: 'Giải pháp' | 'Lợi ích'): string => {
+  if (!ideaText) return '';
+  const lines = ideaText.split(/\n+/);
+  const line = lines.find((l) => l.trim().toLowerCase().startsWith(key.toLowerCase())) || '';
+  return line.replace(/^.*?:\s*/, '').trim();
+};
+
+const getPureIdeaText = (ideaText: string | undefined): string => {
+  if (!ideaText) return '';
+  const lines = ideaText.split(/\n+/);
+  const filtered = lines.filter((l) => {
+    const t = l.trim().toLowerCase();
+    return !(t.startsWith('giải pháp:') || t.startsWith('lợi ích:'));
   });
+  return filtered.join('\n').trim();
+};
 
-  // Filter collapse state
-  const [filtersExpanded, setFiltersExpanded] = useState(false);
+const truncateTextToMaxLines = (text: string | undefined, maxLines = 4, maxChars = 280): string => {
+  if (!text) return '';
+  const lines = text.split('\n');
+  if (lines.length > maxLines) {
+    return lines.slice(0, maxLines).join('\n') + '...';
+  }
+  if (text.length > maxChars) {
+    return text.slice(0, maxChars) + '...';
+  }
+  return text;
+};
 
-  const [ideas, setIdeas] = useState<Idea[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [selectedIdea, setSelectedIdea] = useState<Idea | null>(null);
-  const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [isEditMode, setIsEditMode] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<IdeaStatus[]>([]);
-  const [departmentFilter, setDepartmentFilter] = useState<string[]>([]);
-  const [implementationDepartmentFilter, setImplementationDepartmentFilter] = useState<string[]>([]);
-  const [rewardStatusesFilter, setRewardStatusesFilter] = useState<RewardStatus[]>([]);
-  const [implementationStatusFilter, setImplementationStatusFilter] = useState<string>('');
-  const [rewardCalculationMethodFilter, setRewardCalculationMethodFilter] = useState<RewardCalculationMethod | ''>('');
-  const [ideaCodeFilter, setIdeaCodeFilter] = useState('');
-  const [fullNameFilter, setFullNameFilter] = useState('');
-  const [ideaTextFilter, setIdeaTextFilter] = useState('');
-  const [submissionDateFromFilter, setSubmissionDateFromFilter] = useState('');
-  const [submissionDateToFilter, setSubmissionDateToFilter] = useState('');
-  const [rewardApprovalDateFromFilter, setRewardApprovalDateFromFilter] = useState('');
-  const [rewardApprovalDateToFilter, setRewardApprovalDateToFilter] = useState('');
-  const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
-  const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
+const formatCurrency = (value: unknown): string => {
+  const numericValue = Number(value) || 0;
+  return numericValue > 0 ? `${numericValue.toLocaleString('vi-VN')}\u00A0đ` : '—';
+};
 
-  // Lightbox state
-  const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
-  const [lightboxTitle, setLightboxTitle] = useState<string>('');
+const resolveImageUrl = (
+  rawField: unknown,
+  urlField: unknown,
+  pathField: unknown
+): string | null => {
+  const isBase64 = typeof rawField === 'string' && rawField.startsWith('data:image');
+  const resolved =
+    (isBase64 ? rawField : null) ||
+    (typeof urlField === 'string' && urlField ? urlField : null) ||
+    (typeof pathField === 'string' && pathField ? `${window.location.origin}${pathField}` : null) ||
+    (typeof rawField === 'string' && rawField ? rawField : null);
+  return resolved || null;
+};
 
-  // Reward status dialog state
-  const [isRewardStatusDialogOpen, setIsRewardStatusDialogOpen] = useState(false);
-  const [pendingStatusChange, setPendingStatusChange] = useState<{ ideaId: string; newStatus: IdeaStatus; oldStatus: IdeaStatus } | null>(null);
+const ideaCodeBadgeSx = {
+  display: 'block',
+  fontVariantNumeric: 'tabular-nums',
+  fontSize: '0.72rem',
+  fontWeight: 600,
+  color: '#1D4ED8',
+  lineHeight: 1.4,
+  whiteSpace: 'normal',
+  wordBreak: 'normal',
+  overflowWrap: 'anywhere',
+  textAlign: 'left',
+} as const;
 
-  const [paginationModel, setPaginationModel] = useState({
-    pageSize: 10,
-    page: 0,
-  });
+const staticFilterLabelSx = {
+  display: 'block',
+  fontSize: '0.71875rem',
+  fontWeight: 500,
+  color: '#475569',
+  lineHeight: 1.3,
+  mb: 0.5,
+} as const;
 
-  // Mobile pagination
-  const [mobilePage, setMobilePage] = useState(0);
-  const mobilePageSize = 10; // Hiển thị 1 ý tưởng mỗi trang trên mobile
+const compactInputSx = {
+  '& .MuiOutlinedInput-root': {
+    height: 34,
+    fontSize: '0.8125rem',
+    backgroundColor: '#FFFFFF',
+  },
+  '& .MuiOutlinedInput-input': {
+    py: 0.5,
+  },
+} as const;
 
-  const topScrollRef = useRef<HTMLDivElement>(null);
-  const dataGridRef = useRef<HTMLDivElement>(null);
+// ==========================================
+// Module-level Memoized Cell Components
+// ==========================================
 
-  // Column visibility management
-  const allColumnFields = [
-    'ideaCode',
-    'fullName',
-    'department',
-    'idea',
-    'solution',
-    'benefit',
-    'benefitOutcome',
-    'resourcesUsed',
-    'calculationDescription',
-    'scalingOpportunity',
-    'beforeImage',
-    'afterImage',
-    'status',
-    'rewardStatuses',
-    'submissionDate',
-    'implementationDepartment',
-    'note',
-    'benefitValue',
-    'rewardAmount',
-    'rewardApprovalDate',
-    'rewardCalculationMethod',
-    // 4 trường mới
-    'implementationStatus',
-    'expectedCompletionDate',
-    'netReserveStatus',
-    'reasonNote',
-    'actions'
-  ] as const;
+const renderLozengePill = (
+  label: string,
+  tone: BadgeTone,
+  onClick?: (e: React.MouseEvent<HTMLElement>) => void
+) => (
+  <Box
+    component={onClick ? 'button' : 'span'}
+    type={onClick ? 'button' : undefined}
+    title={label}
+    onClick={onClick}
+    sx={{
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 0.625,
+      height: 24,
+      px: 1,
+      maxWidth: '100%',
+      borderRadius: '999px',
+      backgroundColor: tone.bg,
+      color: tone.text,
+      border: `1px solid ${tone.border}`,
+      fontFamily: 'inherit',
+      fontSize: '0.75rem',
+      fontWeight: 600,
+      lineHeight: 1,
+      textAlign: 'left',
+      cursor: onClick ? 'pointer' : 'default',
+      transition: 'filter 120ms ease, border-color 120ms ease',
+      ...(onClick && {
+        '&:hover': {
+          filter: 'brightness(0.96)',
+        },
+        '&:focus-visible': {
+          outline: '2px solid #2563EB',
+          outlineOffset: '2px',
+        },
+      }),
+    }}
+  >
+    <Box
+      component="span"
+      sx={{
+        width: 6,
+        height: 6,
+        borderRadius: '50%',
+        backgroundColor: tone.dot,
+        flexShrink: 0,
+      }}
+    />
+    <Box
+      component="span"
+      sx={{
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {label}
+    </Box>
+  </Box>
+);
 
-  // Các cột tổng hợp chỉ dùng cho những chế độ xem gọn.
-  const groupedColumnFields = [
-    'submitterSummary',
-    'ideaSummary',
-    'implementationSummary',
-    'valueSummary'
-  ] as const;
+interface StatusCellProps {
+  row: Idea;
+  isViewOnly: boolean;
+  onStatusChange: (id: string, status: IdeaStatus) => void;
+}
 
-  const allGridColumnFields = [...allColumnFields, ...groupedColumnFields];
+const StatusCell = React.memo<StatusCellProps>(({ row, isViewOnly, onStatusChange }) => {
+  const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
+  const open = Boolean(anchorEl);
 
-  // Các cột được phép hiển thị trong chế độ chỉ xem (admin-view)
-  const viewOnlyFields = new Set<string>([
-    'ideaCode',          // Mã ý tưởng
-    'fullName',          // Tên người đề nghị
-    'department',        // Phòng ban
-    'idea',              // Ý tưởng
-    'status',            // Trạng thái
-    'rewardStatuses',    // Tình trạng khen thưởng
-    'rewardCalculationMethod', // Phương thức tính thưởng
-    'beforeImage',       // Ảnh trước
-    'afterImage',        // Ảnh sau
-    'note'               // Ghi chú
-  ]);
+  const normalizedStatus = normalizeIdeaStatus(row.status);
+  const tone = STATUS_TONES[normalizedStatus] || SEMANTIC_TONES.archived;
 
-  const presetFields: Record<Exclude<TableViewPreset, 'custom'>, Set<string>> = {
-    overview: new Set(
-      isViewOnly
-        ? ['ideaCode', 'submitterSummary', 'ideaSummary', 'status', 'rewardStatuses']
-        : ['ideaCode', 'submitterSummary', 'ideaSummary', 'status', 'implementationSummary', 'valueSummary', 'actions']
-    ),
-    implementation: new Set([
-      'ideaCode',
-      'submitterSummary',
-      'ideaSummary',
-      'status',
-      'implementationSummary',
-      'note',
-      'actions'
-    ]),
-    reward: new Set([
-      'ideaCode',
-      'submitterSummary',
-      'status',
-      'rewardStatuses',
-      'valueSummary',
-      'rewardCalculationMethod',
-      'rewardApprovalDate',
-      'actions'
-    ]),
-    all: new Set(isViewOnly ? Array.from(viewOnlyFields) : Array.from(allColumnFields))
+  const handleOpen = (e: React.MouseEvent<HTMLElement>) => {
+    e.stopPropagation();
+    setAnchorEl(e.currentTarget);
   };
 
-  const buildVisibilityModel = (preset: Exclude<TableViewPreset, 'custom'>) => {
-    const visibleFields = presetFields[preset];
-    const model: Record<string, boolean> = {};
-    allGridColumnFields.forEach(field => {
-      model[field] = visibleFields.has(field);
-    });
-    return model;
+  const handleClose = () => setAnchorEl(null);
+
+  const selectStatus = (status: IdeaStatus) => {
+    onStatusChange(row._id, status);
+    handleClose();
   };
 
-  const [columnVisibilityModel, setColumnVisibilityModel] = useState<Record<string, boolean>>(() => {
-    if (!isViewOnly && tableViewPreset === 'custom') {
-      try {
-        const saved = localStorage.getItem('admin_column_visibility');
-        if (saved) return JSON.parse(saved);
-      } catch { }
-    }
-
-    const initialPreset = tableViewPreset === 'custom' ? 'overview' : tableViewPreset;
-    return buildVisibilityModel(initialPreset);
-  });
-
-  useEffect(() => {
-    if (isViewOnly) return;
-    try {
-      localStorage.setItem('admin_column_visibility', JSON.stringify(columnVisibilityModel));
-      localStorage.setItem('admin_table_view_preset', tableViewPreset);
-    } catch { }
-  }, [columnVisibilityModel, tableViewPreset, isViewOnly]);
-
-  const handleTableViewPresetChange = (
-    _event: React.MouseEvent<HTMLElement>,
-    nextPreset: TableViewPreset | null
-  ) => {
-    if (!nextPreset || nextPreset === 'custom') return;
-    setTableViewPreset(nextPreset);
-    setColumnVisibilityModel(buildVisibilityModel(nextPreset));
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  };
-
-  const [colMenuAnchor, setColMenuAnchor] = useState<null | HTMLElement>(null);
-  const isColMenuOpen = Boolean(colMenuAnchor);
-  const openColMenu = (e: React.MouseEvent<HTMLElement>) => {
-    // Trình quản lý cột làm việc trên các cột dữ liệu đầy đủ, không trộn với cột tổng hợp.
-    if (tableViewPreset !== 'all' && tableViewPreset !== 'custom') {
-      setTableViewPreset('all');
-      setColumnVisibilityModel(buildVisibilityModel('all'));
-    }
-    setColMenuAnchor(e.currentTarget);
-  };
-  const closeColMenu = () => setColMenuAnchor(null);
-  const handleToggleColumn = (field: string) => {
-    setTableViewPreset('custom');
-    setColumnVisibilityModel(prev => ({ ...prev, [field]: !prev[field] }));
-  };
-
-  const handleSelectAllColumns = () => {
-    setTableViewPreset('custom');
-    const allSelected = allColumnFields.every(field => columnVisibilityModel[field]);
-    const newModel: Record<string, boolean> = {};
-    allColumnFields.forEach(field => {
-      newModel[field] = !allSelected; // Nếu tất cả đã chọn thì bỏ chọn tất cả, ngược lại chọn tất cả
-    });
-    setColumnVisibilityModel(newModel);
-  };
-
-  const allColumnsSelected = allColumnFields.every(field => columnVisibilityModel[field]);
-
-  // Function to approximate row height based on content length
-  // const calculateRowHeight = (params: GridRowHeightParams) => {
-  //   const ideaLength = params.model.idea ? params.model.idea.length : 0;
-  //   const solutionLength = params.model.solution ? params.model.solution.length : 0;
-  //   const benefitLength = (params as any).model.benefit ? (params as any).model.benefit.length : 0;
-
-  //   // Approximate characters per line for 'idea' and 'solution' columns
-  //   // width: 300px, font-size: default (around 14px), assume ~40 characters per line for 300px width
-  //   const charsPerLineIdea = 40; 
-  //   const charsPerLineSolution = 40;
-  //   const charsPerLineBenefit = 40;
-
-  //   const linesIdea = Math.ceil(ideaLength / charsPerLineIdea);
-  //   const linesSolution = Math.ceil(solutionLength / charsPerLineSolution);
-  //   const linesBenefit = Math.ceil(benefitLength / charsPerLineBenefit);
-
-  //   const maxLines = Math.max(linesIdea, linesSolution, linesBenefit);
-
-  //   // Base height for a single line (e.g., 50px as initial min height for rows)
-  //   const baseHeight = 50; 
-  //   // Height per additional line (e.g., 20px per line)
-  //   const lineHeight = 20; 
-
-  //   // Ensure a minimum height and scale based on content
-  //   return Math.max(baseHeight, baseHeight + (maxLines - 1) * lineHeight);
-  // };
-
-  const fetchIdeas = useCallback(async () => {
-    try {
-      const response = await api.get(isViewOnly ? '/ideas/public' : '/ideas');
-      const raw = response.data;
-      const list: Idea[] = Array.isArray(raw) ? raw : (raw.ideas || raw.data || []);
-      setIdeas(list);
-      setHistoryRefreshKey(prev => prev + 1);
-      setSelectedIdeaForDetail(prev => {
-        if (!prev) return prev;
-        return list.find(item => item._id === prev._id) || prev;
-      });
-    } catch (error: any) {
-      if (error.response?.status === 401) navigate('/login');
-      else setError('Không thể tải dữ liệu ý tưởng');
-    } finally { setLoading(false); }
-  }, [isViewOnly, navigate]);
-
-  useEffect(() => {
-    fetchIdeas();
-  }, [fetchIdeas]);
-
-  // Apply filters from query params if present
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-
-    // Reset all filters first to ensure clean state
-    setStatusFilter([]);
-    setDepartmentFilter([]);
-    setImplementationDepartmentFilter([]);
-    setRewardStatusesFilter([]);
-    setRewardCalculationMethodFilter('');
-    setImplementationStatusFilter('');
-    setIdeaCodeFilter('');
-    setFullNameFilter('');
-    setIdeaTextFilter('');
-    setSubmissionDateFromFilter('');
-    setSubmissionDateToFilter('');
-    setRewardApprovalDateFromFilter('');
-    setRewardApprovalDateToFilter('');
-
-    // Department filter
-    const dept = params.get('department');
-    if (dept) {
-      setDepartmentFilter([dept]);
-    }
-
-    // Status filter
-    const status = params.get('status');
-    if (status && Object.values(IdeaStatus).includes(status as IdeaStatus)) {
-      setStatusFilter([status as IdeaStatus]);
-    }
-
-    // Implementation status filter
-    const implementationStatus = params.get('implementationStatus');
-    if (implementationStatus) {
-      setImplementationStatusFilter(implementationStatus);
-    }
-
-    // Reward statuses filter
-    const rewardStatusesParam = params.get('rewardStatuses');
-    if (rewardStatusesParam && Object.values(RewardStatus).includes(rewardStatusesParam as RewardStatus)) {
-      setRewardStatusesFilter([rewardStatusesParam as RewardStatus]);
-    }
-
-    // Date filters from query params
-    const dateFrom = params.get('dateFrom');
-    const dateTo = params.get('dateTo');
-    const filterType = params.get('filterType'); // 'reward' => lọc theo rewardApprovalDate, mặc định: submissionDate
-
-    if (dateFrom || dateTo) {
-      if (filterType === 'reward') {
-        // Lọc theo ngày duyệt khen thưởng
-        if (dateFrom) setRewardApprovalDateFromFilter(dateFrom);
-        if (dateTo) setRewardApprovalDateToFilter(dateTo);
-      } else {
-        // Mặc định: lọc theo thời gian nộp
-        if (dateFrom) setSubmissionDateFromFilter(dateFrom);
-        if (dateTo) setSubmissionDateToFilter(dateTo);
-      }
-    }
-
-
-    // Full name filter
-    const fullName = params.get('fullName');
-    if (fullName) setFullNameFilter(fullName);
-
-
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  }, [location.search]);
-
-
-
-  const handleStatusFilterChange = (event: any) => {
-    const value = event.target.value as IdeaStatus[];
-    setStatusFilter(value);
-  };
-
-  const handleDepartmentFilterChange = (event: any) => {
-    const value = event.target.value as string[];
-    setDepartmentFilter(value);
-  };
-
-  const handleImplementationDepartmentFilterChange = (event: any) => {
-    const value = event.target.value as string[];
-    setImplementationDepartmentFilter(value);
-  };
-
-  const handleRewardStatusesFilterChange = (event: any) => {
-    const value = event.target.value as RewardStatus[];
-    setRewardStatusesFilter(value);
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  };
-
-  const handleRewardCalculationMethodFilterChange = (event: SelectChangeEvent<RewardCalculationMethod | ''>) => {
-    setRewardCalculationMethodFilter(event.target.value as RewardCalculationMethod | '');
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  };
-
-  const handleRewardCalculationMethodChange = async (id: string, method: RewardCalculationMethod | undefined) => {
-    if (isViewOnly) return; // Không cho sửa ở chế độ chỉ xem
-
-    try {
-
-      await api.put(
-        `/ideas/${id}`,
-        { rewardCalculationMethod: method || null }
-      );
-
-      // Refresh ideas from server
-      fetchIdeas();
-    } catch (error: any) {
-      console.error('Error updating reward calculation method:', error);
-      if (error.response?.status === 401) {
-        clearSession();
-        navigate('/login');
-      } else {
-        setError('Không thể cập nhật phương thức tính thưởng');
-      }
-    }
-  };
-
-  const handleIdeaCodeFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setIdeaCodeFilter(event.target.value);
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  };
-
-  const handleFullNameFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setFullNameFilter(event.target.value);
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  };
-
-  const handleIdeaTextFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setIdeaTextFilter(event.target.value);
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  };
-
-  const handleSubmissionDateFromFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setSubmissionDateFromFilter(event.target.value);
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  };
-
-  const handleSubmissionDateToFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setSubmissionDateToFilter(event.target.value);
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  };
-
-  const handleRewardApprovalDateFromFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setRewardApprovalDateFromFilter(event.target.value);
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  };
-
-  const handleRewardApprovalDateToFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setRewardApprovalDateToFilter(event.target.value);
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  };
-
-
-  const handleClearAllFilters = () => {
-    setStatusFilter([]);
-    setDepartmentFilter([]);
-    setImplementationDepartmentFilter([]);
-    setRewardStatusesFilter([]);
-    setRewardCalculationMethodFilter('');
-    setImplementationStatusFilter('');
-    setIdeaCodeFilter('');
-    setFullNameFilter('');
-    setIdeaTextFilter('');
-    setSubmissionDateFromFilter('');
-    setSubmissionDateToFilter('');
-    setRewardApprovalDateFromFilter('');
-    setRewardApprovalDateToFilter('');
-    setPaginationModel(prev => ({ ...prev, page: 0 }));
-  };
-
-
-  const handleStatusChange = async (id: string, status: IdeaStatus) => {
-    if (isViewOnly) return; // Không cho sửa ở chế độ chỉ xem
-
-    // Tìm idea hiện tại để lấy status cũ
-    const currentIdea = ideas.find(i => i._id === id);
-    if (!currentIdea) return;
-
-    const oldStatus: any = currentIdea.status;
-    let normalizedOldStatus: IdeaStatus;
-
-    // Normalize old status
-    if (!Object.values(IdeaStatus).includes(oldStatus as IdeaStatus)) {
-      const statusStr = String(oldStatus);
-      if (statusStr === 'pending') {
-        normalizedOldStatus = IdeaStatus.DE_NGHI_MOI;
-      } else if (statusStr === 'rejected') {
-        normalizedOldStatus = IdeaStatus.REJECTED;
-      } else if (statusStr === 'noted') {
-        normalizedOldStatus = IdeaStatus.LUU_Y_TUONG;
-      } else if (statusStr === 'approved') {
-        normalizedOldStatus = IdeaStatus.TRIEN_KHAI;
-      } else {
-        normalizedOldStatus = IdeaStatus.DE_NGHI_MOI;
-      }
-    } else {
-      normalizedOldStatus = oldStatus as IdeaStatus;
-    }
-
-    // Các trạng thái giai đoạn đầu
-    const earlyStageStatuses = [
-      IdeaStatus.DE_NGHI_MOI,
-      IdeaStatus.XEM_XET,
-      IdeaStatus.CHO_PHE_DUYET
-    ];
-
-    // Các trạng thái giai đoạn sau
-    const laterStageStatuses = [
-      IdeaStatus.TRIEN_KHAI,
-      IdeaStatus.KHONG_PHU_HOP,
-      IdeaStatus.LUU_Y_TUONG,
-      IdeaStatus.BAO_CAO_A3,
-      IdeaStatus.KHEN_THUONG,
-      IdeaStatus.DONE,
-      IdeaStatus.REJECTED
-    ];
-
-    // Kiểm tra xem có cần hiển thị popup không
-    if (earlyStageStatuses.includes(normalizedOldStatus) && laterStageStatuses.includes(status)) {
-      // Hiển thị popup xét khen thưởng
-      setPendingStatusChange({ ideaId: id, newStatus: status, oldStatus: normalizedOldStatus });
-      setIsRewardStatusDialogOpen(true);
-      return;
-    }
-
-    // Nếu không cần popup, cập nhật trực tiếp
-    await updateStatus(id, status);
-  };
-
-  const updateStatus = async (id: string, status: IdeaStatus, rewardStatuses?: RewardStatus[]) => {
-    try {
-
-      const updateData: any = { status };
-      if (rewardStatuses !== undefined) {
-        updateData.rewardStatuses = rewardStatuses;
-      }
-
-      await api.put(`/ideas/${id}`, updateData);
-      fetchIdeas();
-    } catch (error: any) {
-      if (error.response?.status === 401) {
-        clearSession();
-        navigate('/login');
-      } else {
-        setError('Không thể cập nhật trạng thái');
-      }
-    }
-  };
-
-  const handleRewardStatusConfirm = async (selectedStatuses: RewardStatus[]) => {
-    if (!pendingStatusChange) return;
-
-    // Áp dụng quy tắc: không được tồn tại đồng thời CHO và DA của cùng một loại
-    let validStatuses = [...selectedStatuses];
-
-    // Loại bỏ xung đột nếu có
-    if (validStatuses.includes(RewardStatus.CHO_KHEN_THUONG_50K) &&
-      validStatuses.includes(RewardStatus.DA_KHEN_THUONG_50K)) {
-      // Giữ lại CHO nếu cả hai đều có
-      validStatuses = validStatuses.filter(s => s !== RewardStatus.DA_KHEN_THUONG_50K);
-    }
-
-    if (validStatuses.includes(RewardStatus.CHO_KHEN_THUONG_20) &&
-      validStatuses.includes(RewardStatus.DA_KHEN_THUONG_20)) {
-      validStatuses = validStatuses.filter(s => s !== RewardStatus.DA_KHEN_THUONG_20);
-    }
-
-    // Cập nhật status và rewardStatuses
-    await updateStatus(pendingStatusChange.ideaId, pendingStatusChange.newStatus, validStatuses);
-
-    // Reset state
-    setPendingStatusChange(null);
-    setIsRewardStatusDialogOpen(false);
-  };
-
-  const handleRewardStatusDialogClose = () => {
-    setPendingStatusChange(null);
-    setIsRewardStatusDialogOpen(false);
-  };
-
-  const handleRewardStatusesChange = async (id: string, rewardStatuses: RewardStatus[]) => {
-    if (isViewOnly) return; // Không cho sửa ở chế độ chỉ xem
-    try {
-
-      // Áp dụng quy tắc: không được tồn tại đồng thời CHO và DA của cùng một loại
-      let validStatuses = [...rewardStatuses];
-
-      // Loại bỏ xung đột nếu có
-      if (validStatuses.includes(RewardStatus.CHO_KHEN_THUONG_50K) &&
-        validStatuses.includes(RewardStatus.DA_KHEN_THUONG_50K)) {
-        // Giữ lại DA nếu cả hai đều có (ưu tiên đã chi)
-        validStatuses = validStatuses.filter(s => s !== RewardStatus.CHO_KHEN_THUONG_50K);
-      }
-
-      if (validStatuses.includes(RewardStatus.CHO_KHEN_THUONG_20) &&
-        validStatuses.includes(RewardStatus.DA_KHEN_THUONG_20)) {
-        validStatuses = validStatuses.filter(s => s !== RewardStatus.CHO_KHEN_THUONG_20);
-      }
-
-      await api.put(`/ideas/${id}`, {
-        rewardStatuses: validStatuses
-      });
-      fetchIdeas();
-    } catch (error: any) {
-      if (error.response?.status === 401) {
-        clearSession();
-        navigate('/login');
-      } else {
-        setError('Không thể cập nhật tình trạng khen thưởng');
-      }
-    }
-  };
-
-  const handleImplementationStatusChange = async (
-    id: string,
-    implementationStatus: '' | 'Đề xuất mới' | 'Xem xét' | 'Phê duyệt' | 'Phản hồi phê duyệt' | 'Đang triển khai' | 'Lập báo cáo A3' | 'Phê duyệt khen thưởng' | 'Đã khen thưởng' | 'Không đạt'
-  ) => {
-    if (isViewOnly) return; // Không cho sửa ở chế độ chỉ xem
-    try {
-
-      // Note: implementationStatus is not in the Idea type but may exist in database
-      await api.put(`/ideas/${id}`, {
-        implementationStatus
-      } as any);
-      fetchIdeas();
-    } catch (error: any) {
-      if (error.response?.status === 401) {
-        clearSession();
-        navigate('/login');
-      } else {
-        setError('Không thể cập nhật trạng thái triển khai');
-      }
-    }
-  };
-
-
-  const handleDelete = async (id: string) => {
-    if (isViewOnly) return; // Không cho xóa ở chế độ chỉ xem
-    if (window.confirm('Bạn có chắc chắn muốn xóa ý tưởng này?')) {
-      try {
-
-        await api.delete(`/ideas/${id}`);
-        fetchIdeas();
-      } catch (error: any) {
-        if (error.response?.status === 401) {
-          clearSession();
-          navigate('/login');
-        } else {
-          setError('Không thể xóa ý tưởng');
-        }
-      }
-    }
-  };
-
-  const handleEdit = (idea: Idea) => {
-    if (isViewOnly) return; // Không cho sửa ở chế độ chỉ xem
-    setSelectedIdea(idea);
-    setIsEditMode(true);
-    setIsDialogOpen(true);
-  };
-
-  const handleAdd = () => {
-    if (isViewOnly) return; // Không cho thêm mới ở chế độ chỉ xem
-    setSelectedIdea(null);
-    setIsEditMode(false);
-    setIsDialogOpen(true);
-  };
-
-  const handleSave = async (ideaData: Partial<Idea>) => {
-    if (isViewOnly) return; // Không lưu ở chế độ chỉ xem
-    try {
-
-      if (isEditMode && selectedIdea) {
-        await api.put(`/ideas/${selectedIdea._id}`, ideaData);
-      } else {
-        await api.post('/ideas/admin', ideaData);
-      }
-      fetchIdeas();
-      setIsDialogOpen(false);
-    } catch (error: any) {
-      if (error.response?.status === 401) {
-        clearSession();
-        navigate('/login');
-      } else {
-        setError('Không thể lưu ý tưởng');
-      }
-      throw error; // Keep the editor open with the user's unsaved input.
-    }
-  };
-
-  const handleLogout = async () => {
-    try { await logout(); navigate('/login'); }
-    catch { setError('Đăng xuất chưa thành công. Vui lòng thử lại.'); }
-  };
-
-  const handleGoToStatistics = () => {
-    // Nếu đang ở admin-view (chỉ xem) thì quay về statistics-view,
-    // còn admin thường quay về dashboard thống kê chuẩn
-    if (isViewOnly) {
-      navigate('/statistics-view');
-    } else {
-      navigate('/statistics');
-    }
-  };
-
-  const handleExportExcel = async () => {
-    // Map field names to display names
-    const fieldDisplayNames: Record<string, string> = {
-      'ideaCode': 'Mã ý tưởng',
-      'beforeImage': 'Hình trước',
-      'afterImage': 'Hình sau',
-      'fullName': 'Họ và tên',
-      'department': 'Đơn vị',
-      'idea': 'Ý tưởng',
-      'solution': 'Thực trạng',
-      'benefit': 'Giải pháp',
-      'benefitOutcome': 'Lợi ích mang lại',
-      'resourcesUsed': 'Nguồn lực sử dụng',
-      'calculationDescription': 'Mô tả cách tính',
-      'scalingOpportunity': 'Cơ hội nhân rộng phát triển',
-      'status': 'Trạng thái',
-      'rewardStatuses': 'Tình trạng khen thưởng',
-      'rewardCalculationMethod': 'Phương thức tính thưởng',
-      'implementationStatus': 'Trạng thái triển khai',
-      'expectedCompletionDate': 'Hạn dự kiến hoàn thành',
-      'netReserveStatus': 'Trạng thái duy trì/mở rộng',
-      'reasonNote': 'Ghi chú lý do (Dừng/Hủy)',
-      'implementationDepartment': 'Phòng ban triển khai',
-      'note': 'Ghi chú',
-      'benefitValue': 'Giá trị làm lợi (VND)',
-      'rewardAmount': 'Tiền thưởng (VND)',
-      'rewardApprovalDate': 'Ngày duyệt khen thưởng',
-      'submissionDate': 'Ngày gửi'
-    };
-
-    // Get visible columns (default true if not explicitly hidden)
-    const visibleGridFields = columns.filter(col => {
-      const isVisible = columnVisibilityModel[col.field];
-      // Default to true if not in visibility model (meaning column is visible by default)
-      return isVisible !== false;
-    }).map(col => col.field);
-
-    // Các cột tổng hợp trên UI được bung lại thành các trường dữ liệu thật khi xuất Excel.
-    const summaryFieldMapping: Record<string, string[]> = {
-      submitterSummary: ['fullName', 'department', 'submissionDate'],
-      ideaSummary: ['idea'],
-      implementationSummary: ['implementationStatus', 'implementationDepartment', 'expectedCompletionDate'],
-      valueSummary: ['benefitValue', 'rewardAmount']
-    };
-    const visibleFields = Array.from(new Set(
-      visibleGridFields.flatMap(field => summaryFieldMapping[field] || [field])
-    )).filter(field => field !== 'actions');
-
-    const exportData = filteredIdeas.map(idea => {
-      const row: Record<string, any> = {};
-
-      visibleFields.forEach(field => {
-        const displayName = fieldDisplayNames[field] || field;
-
-        if (field === 'beforeImage') {
-          const hasImg = (idea as any).beforeImageUrl || (idea as any).beforeImagePath || (idea as any).beforeImage;
-          row[displayName] = hasImg ? 'Có' : 'Không';
-        } else if (field === 'afterImage') {
-          const hasImg = (idea as any).afterImageUrl || (idea as any).afterImagePath || (idea as any).afterImage;
-          row[displayName] = hasImg ? 'Có' : 'Không';
-        } else if (field === 'benefitValue' || field === 'rewardAmount') {
-          const value = (idea as any)[field];
-          row[displayName] = value ? value.toLocaleString('vi-VN') : '0';
-        } else if (field === 'rewardApprovalDate') {
-          const date = (idea as any)[field];
-          row[displayName] = date ? new Date(date).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '';
-        } else if (field === 'expectedCompletionDate') {
-          const date = (idea as any)[field];
-          row[displayName] = date ? new Date(date).toLocaleDateString('vi-VN') : '';
-        } else if (field === 'submissionDate') {
-          row[displayName] = new Date((idea as any)[field]).toLocaleDateString('vi-VN');
-        } else if (field === 'idea') {
-          row[displayName] = (idea as any)[field] || '-';
-        } else if (field === 'status') {
-          // Handle status enum
-          const ideaStatus: any = idea.status;
-          let normalizedStatus: IdeaStatus;
-          if (!Object.values(IdeaStatus).includes(ideaStatus as IdeaStatus)) {
-            const statusStr = String(ideaStatus);
-            if (statusStr === 'pending') {
-              normalizedStatus = IdeaStatus.DE_NGHI_MOI;
-            } else if (statusStr === 'rejected') {
-              normalizedStatus = IdeaStatus.REJECTED;
-            } else if (statusStr === 'noted') {
-              normalizedStatus = IdeaStatus.LUU_Y_TUONG;
-            } else if (statusStr === 'approved') {
-              normalizedStatus = IdeaStatus.TRIEN_KHAI;
-            } else {
-              normalizedStatus = IdeaStatus.DE_NGHI_MOI;
-            }
-          } else {
-            normalizedStatus = ideaStatus as IdeaStatus;
-          }
-          row[displayName] = IdeaStatusLabels[normalizedStatus];
-        } else if (field === 'rewardStatuses') {
-          const rewardStatuses: RewardStatus[] = (idea as any).rewardStatuses || [];
-          if (rewardStatuses.length > 0) {
-            row[displayName] = rewardStatuses.map(s => RewardStatusLabels[s]).join(', ');
-          } else {
-            row[displayName] = '';
-          }
-        } else if (field === 'rewardCalculationMethod') {
-          const method = (idea as any)[field] as RewardCalculationMethod | undefined;
-          row[displayName] = method ? RewardCalculationMethodLabels[method] : '';
-        } else {
-          row[displayName] = (idea as any)[field] || '-';
-        }
-      });
-
-      return row;
-    });
-
-    // Thư viện xlsx nặng ~1MB nhưng chỉ cần khi thực sự bấm xuất Excel.
-    const XLSX = await import('xlsx');
-    const ws = XLSX.utils.json_to_sheet(exportData);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Ý tưởng cải tiến');
-    XLSX.writeFile(wb, 'danh_sach_y_tuong.xlsx');
-  };
-
-  const handleExportExcelViewOnly = async () => {
-    // Map field names to display names for viewOnly mode
-    const fieldDisplayNames: Record<string, string> = {
-      'ideaCode': 'Mã ý tưởng',
-      'fullName': 'Họ và tên',
-      'department': 'Đơn vị',
-      'idea': 'Ý tưởng',
-      'status': 'Trạng thái',
-      'rewardStatuses': 'Tình trạng khen thưởng',
-      'rewardCalculationMethod': 'Phương thức tính thưởng',
-      'beforeImage': 'Hình trước',
-      'afterImage': 'Hình sau',
-      'note': 'Ghi chú'
-    };
-
-    // Only export fields visible in viewOnly mode
-    const visibleFields = Array.from(viewOnlyFields).filter(field => field !== 'actions');
-
-    const exportData = filteredIdeas.map(idea => {
-      const row: Record<string, any> = {};
-
-      visibleFields.forEach(field => {
-        const displayName = fieldDisplayNames[field] || field;
-
-        if (field === 'beforeImage' || field === 'afterImage') {
-          row[displayName] = (idea as any)[field] ? 'Có' : 'Không';
-        } else if (field === 'status') {
-          // Handle status enum
-          const ideaStatus: any = idea.status;
-          let normalizedStatus: IdeaStatus;
-          if (!Object.values(IdeaStatus).includes(ideaStatus as IdeaStatus)) {
-            const statusStr = String(ideaStatus);
-            if (statusStr === 'pending') {
-              normalizedStatus = IdeaStatus.DE_NGHI_MOI;
-            } else if (statusStr === 'rejected') {
-              normalizedStatus = IdeaStatus.REJECTED;
-            } else if (statusStr === 'noted') {
-              normalizedStatus = IdeaStatus.LUU_Y_TUONG;
-            } else if (statusStr === 'approved') {
-              normalizedStatus = IdeaStatus.TRIEN_KHAI;
-            } else {
-              normalizedStatus = IdeaStatus.DE_NGHI_MOI;
-            }
-          } else {
-            normalizedStatus = ideaStatus as IdeaStatus;
-          }
-          row[displayName] = IdeaStatusLabels[normalizedStatus];
-        } else if (field === 'rewardStatuses') {
-          const rewardStatuses: RewardStatus[] = (idea as any).rewardStatuses || [];
-          if (rewardStatuses.length > 0) {
-            row[displayName] = rewardStatuses.map(s => RewardStatusLabels[s]).join(', ');
-          } else {
-            row[displayName] = '';
-          }
-        } else if (field === 'rewardCalculationMethod') {
-          const method = (idea as any)[field] as RewardCalculationMethod | undefined;
-          row[displayName] = method ? RewardCalculationMethodLabels[method] : '';
-        } else if (field === 'idea') {
-          row[displayName] = (idea as any)[field] || '-';
-        } else {
-          row[displayName] = (idea as any)[field] || '-';
-        }
-      });
-
-      return row;
-    });
-
-    // Thư viện xlsx nặng ~1MB nhưng chỉ cần khi thực sự bấm xuất Excel.
-    const XLSX = await import('xlsx');
-    const ws = XLSX.utils.json_to_sheet(exportData);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Ý tưởng cải tiến');
-    XLSX.writeFile(wb, 'danh_sach_y_tuong.xlsx');
-  };
-
-  const uniqueDepartments = Array.from(new Set(ideas.map(i => i.department))).filter(Boolean).sort();
-  const uniqueImplementationDepartments = Array.from(
-    new Set(
-      ideas
-        .map(i => (i as any).implementationDepartment)
-        .filter(Boolean)
-        .flatMap((val: any) => {
-          if (Array.isArray(val)) return val as string[];
-          if (typeof val === 'string') {
-            return val.split(',').map(s => s.trim()).filter(Boolean);
-          }
-          return [];
-        })
-    )
-  ).sort();
-
-  const normalizeText = (text: string) =>
-    (text || '')
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
-
-  const filteredIdeas = ideas.filter(idea => {
-    const matchesIdeaCode = normalizeText(ideaCodeFilter) === '' || normalizeText((idea as any).ideaCode || '').includes(normalizeText(ideaCodeFilter));
-    const matchesFullName = normalizeText(fullNameFilter) === '' || normalizeText((idea as any).fullName || '').includes(normalizeText(fullNameFilter));
-    const matchesIdeaText = normalizeText(ideaTextFilter) === '' || normalizeText((idea as any).idea || '').includes(normalizeText(ideaTextFilter));
-    // Handle backward compatibility: check if idea.status is old value or new enum
-    const ideaStatus = (idea as any).status;
-    let normalizedStatus: IdeaStatus;
-
-    // Map old status values to new enum
-    if (!Object.values(IdeaStatus).includes(ideaStatus as IdeaStatus)) {
-      // Legacy status mapping
-      if (ideaStatus === 'pending') {
-        normalizedStatus = IdeaStatus.DE_NGHI_MOI;
-      } else if (ideaStatus === 'rejected') {
-        normalizedStatus = IdeaStatus.REJECTED;
-      } else if (ideaStatus === 'noted') {
-        normalizedStatus = IdeaStatus.LUU_Y_TUONG;
-      } else if (ideaStatus === 'approved') {
-        normalizedStatus = IdeaStatus.TRIEN_KHAI;
-      } else {
-        normalizedStatus = IdeaStatus.DE_NGHI_MOI;
-      }
-    } else {
-      normalizedStatus = ideaStatus as IdeaStatus;
-    }
-
-    const matchesStatus = statusFilter.length === 0 || statusFilter.includes(normalizedStatus);
-    const matchesDepartment = departmentFilter.length === 0 || departmentFilter.includes((idea as any).department);
-    const matchesImplementationDepartment = implementationDepartmentFilter.length === 0 || implementationDepartmentFilter.includes(((idea as any).implementationDepartment || ''));
-
-    // Filter by implementation status
-    const matchesImplementationStatus = !implementationStatusFilter || (idea as any).implementationStatus === implementationStatusFilter;
-
-    // Filter by reward statuses - lọc các idea có TẤT CẢ các status được chọn (AND logic)
-    // Idea có thể có thêm status khác, nhưng phải có đủ tất cả các status trong filter
-    let matchesRewardStatuses = true;
-    if (rewardStatusesFilter.length > 0) {
-      const ideaRewardStatuses: RewardStatus[] = (idea as any).rewardStatuses || [];
-      // Kiểm tra xem idea có TẤT CẢ các rewardStatus trong filter không (AND logic)
-      // Ví dụ: chọn "Chờ 50k" và "Đã 50k" -> chỉ lọc các idea có CẢ HAI (có thể có thêm status khác)
-      matchesRewardStatuses = rewardStatusesFilter.every(filterStatus =>
-        ideaRewardStatuses.includes(filterStatus)
-      );
-    }
-
-    // Filter by reward calculation method
-    let matchesRewardCalculationMethod = true;
-    if (rewardCalculationMethodFilter) {
-      const ideaMethod = (idea as any).rewardCalculationMethod;
-      // Chỉ khớp khi idea có phương thức tính thưởng rõ ràng
-      matchesRewardCalculationMethod =
-        !!ideaMethod && ideaMethod === rewardCalculationMethodFilter;
-    }
-
-    // Filter by submission date
-    let matchesSubmissionDate = true;
-    if (submissionDateFromFilter || submissionDateToFilter) {
-      const submissionDate = new Date(idea.submissionDate);
-      const submissionDateOnly = new Date(submissionDate.getFullYear(), submissionDate.getMonth(), submissionDate.getDate());
-
-      if (submissionDateFromFilter) {
-        const fromDate = new Date(submissionDateFromFilter);
-        fromDate.setHours(0, 0, 0, 0);
-        if (submissionDateOnly < fromDate) {
-          matchesSubmissionDate = false;
-        }
-      }
-
-      if (submissionDateToFilter && matchesSubmissionDate) {
-        const toDate = new Date(submissionDateToFilter);
-        toDate.setHours(23, 59, 59, 999);
-        if (submissionDateOnly > toDate) {
-          matchesSubmissionDate = false;
-        }
-      }
-    }
-
-    // Filter by reward approval date
-    let matchesRewardApprovalDate = true;
-    if (rewardApprovalDateFromFilter || rewardApprovalDateToFilter) {
-      const rewardDate = (idea as any).rewardApprovalDate;
-      if (!rewardDate) {
-        // If filter is set but idea has no reward approval date, exclude it
-        matchesRewardApprovalDate = false;
-      } else {
-        const rewardDateObj = new Date(rewardDate);
-        // Adjust for timezone (GMT+7)
-        const adjustedDate = new Date(rewardDateObj.getTime() + (7 * 60 * 60 * 1000));
-        const rewardDateOnly = new Date(adjustedDate.getFullYear(), adjustedDate.getMonth(), adjustedDate.getDate());
-
-        if (rewardApprovalDateFromFilter) {
-          const fromDate = new Date(rewardApprovalDateFromFilter);
-          fromDate.setHours(0, 0, 0, 0);
-          if (rewardDateOnly < fromDate) {
-            matchesRewardApprovalDate = false;
-          }
-        }
-
-        if (rewardApprovalDateToFilter && matchesRewardApprovalDate) {
-          const toDate = new Date(rewardApprovalDateToFilter);
-          toDate.setHours(23, 59, 59, 999);
-          if (rewardDateOnly > toDate) {
-            matchesRewardApprovalDate = false;
-          }
-        }
-      }
-    }
-
-    return (
-      matchesIdeaCode &&
-      matchesFullName &&
-      matchesIdeaText &&
-      matchesStatus &&
-      matchesDepartment &&
-      matchesImplementationDepartment &&
-      matchesImplementationStatus &&
-      matchesRewardStatuses &&
-      matchesRewardCalculationMethod &&
-      matchesSubmissionDate &&
-      matchesRewardApprovalDate
-    );
-  });
-
-  const showFullWidthTable = tableViewPreset === 'all' || tableViewPreset === 'custom';
-
-  // Chỉ đồng bộ thanh cuộn ngang trong chế độ toàn bộ/tùy chỉnh.
-  useEffect(() => {
-    if (!showFullWidthTable) return;
-    const topScrollElement = topScrollRef.current;
-    const dataGridElement = dataGridRef.current?.querySelector('.MuiDataGrid-virtualScroller');
-
-    if (!topScrollElement || !dataGridElement) return;
-
-    // Tính tổng chiều rộng của các cột (hardcode để tránh lỗi dependency)
-    const totalWidth =
-      150 + 200 + 200 +
-      300 + 300 + 300 + 300 + 300 + 300 + 300 + 300 +
-      180 + 180 +
-      180 + 180 +
-      180 + 180 +
-      200 + 200 +
-      180 + 180 +
-      180 + 180 +
-      180 + 180 +
-      120; // Tổng chiều rộng các cột (bao gồm cột hình ảnh)
-
-    // Cập nhật chiều rộng của thanh cuộn trên
-    const invisibleContent = topScrollElement.querySelector('div');
-    if (invisibleContent) {
-      invisibleContent.style.width = `${totalWidth}px`;
-    }
-
-    const handleTopScroll = () => {
-      if (dataGridElement) {
-        dataGridElement.scrollLeft = topScrollElement.scrollLeft;
-      }
-    };
-
-    const handleDataGridScroll = () => {
-      if (topScrollElement) {
-        topScrollElement.scrollLeft = dataGridElement.scrollLeft;
-      }
-    };
-
-    topScrollElement.addEventListener('scroll', handleTopScroll);
-    dataGridElement.addEventListener('scroll', handleDataGridScroll);
-
-    return () => {
-      topScrollElement.removeEventListener('scroll', handleTopScroll);
-      dataGridElement.removeEventListener('scroll', handleDataGridScroll);
-    };
-  }, [filteredIdeas, showFullWidthTable]);
-
-  const StatusCell: React.FC<{ row: Idea }> = ({ row }) => {
-    const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
-    const open = Boolean(anchorEl);
-
-    // Handle backward compatibility
-    const ideaStatus: any = row.status;
-    let normalizedStatus: IdeaStatus;
-
-    // Type guard to check if ideaStatus is a string (legacy) or IdeaStatus enum
-    if (!Object.values(IdeaStatus).includes(ideaStatus as IdeaStatus)) {
-      // Legacy status mapping - handle old string values
-      const statusStr = String(ideaStatus);
-      if (statusStr === 'pending') {
-        normalizedStatus = IdeaStatus.DE_NGHI_MOI;
-      } else if (statusStr === 'rejected') {
-        normalizedStatus = IdeaStatus.REJECTED;
-      } else if (statusStr === 'noted') {
-        normalizedStatus = IdeaStatus.LUU_Y_TUONG;
-      } else if (statusStr === 'approved') {
-        normalizedStatus = IdeaStatus.TRIEN_KHAI;
-      } else {
-        normalizedStatus = IdeaStatus.DE_NGHI_MOI;
-      }
-    } else {
-      normalizedStatus = ideaStatus as IdeaStatus;
-    }
-
-    const statusColors: Record<IdeaStatus, string> = {
-      [IdeaStatus.DE_NGHI_MOI]: '#2196F3',
-      [IdeaStatus.XEM_XET]: '#FF9800',
-      [IdeaStatus.CHO_PHE_DUYET]: '#9C27B0',
-      [IdeaStatus.TRIEN_KHAI]: '#4CAF50',
-      [IdeaStatus.KHONG_PHU_HOP]: '#F44336',
-      [IdeaStatus.LUU_Y_TUONG]: '#FFC107',
-      [IdeaStatus.BAO_CAO_A3]: '#00BCD4',
-      [IdeaStatus.KHEN_THUONG]: '#8BC34A',
-      [IdeaStatus.DONE]: '#009688',
-      [IdeaStatus.REJECTED]: '#E91E63'
-    };
-
-    const handleOpen = (e: React.MouseEvent<HTMLElement>) => {
-      e.stopPropagation();
-      setAnchorEl(e.currentTarget);
-    };
-    const handleClose = () => setAnchorEl(null);
-    const selectStatus = (s: IdeaStatus) => {
-      handleStatusChange(row._id, s);
-      handleClose();
-    };
-
-    // Ở chế độ chỉ xem: chỉ hiển thị chip, không mở menu
-    if (isViewOnly) {
-      return (
-        <Chip
-          label={IdeaStatusLabels[normalizedStatus]}
-          sx={{
-            backgroundColor: statusColors[normalizedStatus] || '#757575',
-            color: 'white',
-            fontWeight: 'bold',
-            fontSize: '0.75rem'
-          }}
-          size="small"
-        />
-      );
-    }
-
-    return (
-      <>
-        <Chip
-          label={IdeaStatusLabels[normalizedStatus]}
-          sx={{
-            backgroundColor: statusColors[normalizedStatus] || '#757575',
-            color: 'white',
-            fontWeight: 'bold',
-            fontSize: '0.75rem',
-            cursor: 'pointer'
-          }}
-          size="small"
-          onClick={handleOpen}
-        />
-        <Menu anchorEl={anchorEl} open={open} onClose={handleClose}>
-          {Object.values(IdeaStatus).map(status => (
-            <MenuItem key={status} onClick={() => selectStatus(status)}>
-              {IdeaStatusLabels[status]}
-            </MenuItem>
-          ))}
-        </Menu>
-      </>
-    );
-  };
-
-  const RewardCalculationMethodCell: React.FC<{ row: Idea }> = ({ row }) => {
-    const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
-    const open = Boolean(anchorEl);
-    const currentMethod = (row as any).rewardCalculationMethod as RewardCalculationMethod | undefined;
-
-    const handleOpen = (e: React.MouseEvent<HTMLElement>) => {
-      e.stopPropagation();
-      if (isViewOnly) return; // Không cho mở menu ở chế độ chỉ xem
-      setAnchorEl(e.currentTarget);
-    };
-
-    const handleClose = () => setAnchorEl(null);
-
-    const handleSelectMethod = (method: RewardCalculationMethod | '') => {
-      handleRewardCalculationMethodChange(row._id, method || undefined);
-      handleClose();
-    };
-
-    // Ở chế độ chỉ xem: chỉ hiển thị chip, không mở menu
-    if (isViewOnly) {
-      if (!currentMethod) {
-        return <Typography variant="body2" color="text.secondary">-</Typography>;
-      }
-      return (
-        <Chip
-          label={RewardCalculationMethodLabels[currentMethod]}
-          size="small"
-          sx={{
-            backgroundColor: currentMethod === RewardCalculationMethod.PERCENT_20 ? '#FF9800' : '#2196F3',
-            color: 'white',
-            fontWeight: 'bold',
-            fontSize: '0.75rem'
-          }}
-        />
-      );
-    }
-
-    // Ở chế độ edit: hiển thị chip có thể click
-    return (
-      <>
-        <Chip
-          label={currentMethod ? RewardCalculationMethodLabels[currentMethod] : '-'}
-          size="small"
-          sx={{
-            backgroundColor: currentMethod
-              ? (currentMethod === RewardCalculationMethod.PERCENT_20 ? '#FF9800' : '#2196F3')
-              : '#9E9E9E',
-            color: 'white',
-            fontWeight: 'bold',
-            fontSize: '0.75rem',
-            cursor: 'pointer'
-          }}
-          onClick={handleOpen}
-        />
-        <Menu anchorEl={anchorEl} open={open} onClose={handleClose}>
-          <MenuItem onClick={() => handleSelectMethod('')}>
-            <em>Xóa (để trống)</em>
+  if (isViewOnly) {
+    return renderLozengePill(IdeaStatusLabels[normalizedStatus], tone);
+  }
+
+  return (
+    <>
+      {renderLozengePill(IdeaStatusLabels[normalizedStatus], tone, handleOpen)}
+      <Menu
+        anchorEl={anchorEl}
+        open={open}
+        onClose={handleClose}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {Object.values(IdeaStatus).map((status) => (
+          <MenuItem
+            key={status}
+            selected={status === normalizedStatus}
+            onClick={() => selectStatus(status)}
+            sx={{ fontSize: '0.8125rem' }}
+          >
+            {IdeaStatusLabels[status]}
           </MenuItem>
-          {Object.values(RewardCalculationMethod).map((method) => (
-            <MenuItem key={method} onClick={() => handleSelectMethod(method)}>
-              {RewardCalculationMethodLabels[method]}
+        ))}
+      </Menu>
+    </>
+  );
+});
+StatusCell.displayName = 'StatusCell';
+
+interface ImplementationStatusCellProps {
+  row: Idea;
+  isViewOnly: boolean;
+  onImplementationStatusChange: (id: string, status: ImplementationStatusValue) => void;
+}
+
+const ImplementationStatusCell = React.memo<ImplementationStatusCellProps>(
+  ({ row, isViewOnly, onImplementationStatusChange }) => {
+    const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
+    const open = Boolean(anchorEl);
+
+    const current = ((row as any).implementationStatus as string) || '';
+    const tone = getImplementationStatusTone(current);
+
+    const handleOpen = (e: React.MouseEvent<HTMLElement>) => {
+      e.stopPropagation();
+      setAnchorEl(e.currentTarget);
+    };
+
+    const handleClose = () => setAnchorEl(null);
+
+    const selectImplementationStatus = (status: ImplementationStatusValue) => {
+      onImplementationStatusChange(row._id, status);
+      handleClose();
+    };
+
+    if (isViewOnly) {
+      if (!current) {
+        return (
+          <Typography variant="caption" sx={{ color: '#64748B' }}>
+            —
+          </Typography>
+        );
+      }
+      return (
+        <Box
+          component="span"
+          title={current}
+          sx={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 0.75,
+            maxWidth: '100%',
+            fontSize: '0.75rem',
+            fontWeight: 500,
+            color: '#1E293B',
+          }}
+        >
+          <Box
+            component="span"
+            sx={{
+              width: 6,
+              height: 6,
+              borderRadius: '50%',
+              backgroundColor: tone.dot,
+              flexShrink: 0,
+            }}
+          />
+          <Box
+            component="span"
+            sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          >
+            {current}
+          </Box>
+        </Box>
+      );
+    }
+
+    return (
+      <>
+        <Box
+          component="button"
+          type="button"
+          title={current || undefined}
+          onClick={handleOpen}
+          sx={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 0.625,
+            height: 24,
+            px: current ? 0.75 : 0.875,
+            mx: current ? -0.75 : 0,
+            maxWidth: '100%',
+            borderRadius: '6px',
+            backgroundColor: 'transparent',
+            border: current ? '1px solid transparent' : '1px dashed #CBD5E1',
+            color: current ? '#1E293B' : '#64748B',
+            fontFamily: 'inherit',
+            fontSize: '0.75rem',
+            fontWeight: 500,
+            lineHeight: 1.2,
+            cursor: 'pointer',
+            textAlign: 'left',
+            transition: 'background-color 120ms ease, border-color 120ms ease',
+            '&:hover': {
+              backgroundColor: '#F1F5F9',
+              borderColor: '#CBD5E1',
+            },
+            '&:focus-visible': {
+              outline: '2px solid #2563EB',
+              outlineOffset: '2px',
+            },
+          }}
+        >
+          {current && (
+            <Box
+              component="span"
+              sx={{
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                backgroundColor: tone.dot,
+                flexShrink: 0,
+              }}
+            />
+          )}
+          <Box
+            component="span"
+            sx={{
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {current || 'Chọn trạng thái'}
+          </Box>
+          <KeyboardArrowDownIcon
+            aria-hidden="true"
+            sx={{ fontSize: 14, color: '#64748B', flexShrink: 0 }}
+          />
+        </Box>
+        <Menu
+          anchorEl={anchorEl}
+          open={open}
+          onClose={handleClose}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <MenuItem
+            onClick={() => selectImplementationStatus('')}
+            sx={{ color: '#64748B', fontSize: '0.8125rem' }}
+          >
+            Xóa / Để trống
+          </MenuItem>
+          {IMPLEMENTATION_STATUS_OPTIONS.map((opt) => (
+            <MenuItem
+              key={opt}
+              selected={opt === current}
+              onClick={() => selectImplementationStatus(opt)}
+              sx={{ fontSize: '0.8125rem' }}
+            >
+              {opt}
             </MenuItem>
           ))}
         </Menu>
       </>
     );
-  };
+  }
+);
+ImplementationStatusCell.displayName = 'ImplementationStatusCell';
 
-  const RewardStatusCell: React.FC<{ row: Idea }> = ({ row }) => {
+interface RewardStatusCellProps {
+  row: Idea;
+  isViewOnly: boolean;
+  onRewardStatusesChange: (id: string, statuses: RewardStatus[]) => void;
+}
+
+const RewardStatusCell = React.memo<RewardStatusCellProps>(
+  ({ row, isViewOnly, onRewardStatusesChange }) => {
     const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
     const open = Boolean(anchorEl);
-    const [selectedStatuses, setSelectedStatuses] = useState<RewardStatus[]>(
-      (row as any).rewardStatuses || []
-    );
+    const rewardStatuses: RewardStatus[] = (row as any).rewardStatuses || EMPTY_REWARD_STATUSES;
+    const [selectedStatuses, setSelectedStatuses] = useState<RewardStatus[]>(rewardStatuses);
 
-    const rewardStatuses = (row as any).rewardStatuses;
     useEffect(() => {
-      setSelectedStatuses(rewardStatuses || []);
+      setSelectedStatuses(rewardStatuses);
     }, [rewardStatuses]);
 
     const handleOpen = (e: React.MouseEvent<HTMLElement>) => {
       e.stopPropagation();
-      if (isViewOnly) return; // Không cho mở menu ở chế độ chỉ xem
+      if (isViewOnly) return;
       setAnchorEl(e.currentTarget);
-      setSelectedStatuses((row as any).rewardStatuses || []);
+      setSelectedStatuses(rewardStatuses);
     };
 
     const handleClose = () => setAnchorEl(null);
 
     const handleToggleStatus = (status: RewardStatus) => {
-      setSelectedStatuses(prev => {
-        // Nếu đang chọn status này thì bỏ chọn
+      setSelectedStatuses((prev) => {
         if (prev.includes(status)) {
-          return prev.filter(s => s !== status);
+          return prev.filter((s) => s !== status);
         }
-        // Nếu đang thêm status mới
-        let newStatuses = [...prev, status];
-
-        // Áp dụng quy tắc: không được tồn tại đồng thời CHO và DA của cùng một loại
+        let next = [...prev, status];
         if (status === RewardStatus.CHO_KHEN_THUONG_50K) {
-          newStatuses = newStatuses.filter(s => s !== RewardStatus.DA_KHEN_THUONG_50K);
+          next = next.filter((s) => s !== RewardStatus.DA_KHEN_THUONG_50K);
         } else if (status === RewardStatus.DA_KHEN_THUONG_50K) {
-          newStatuses = newStatuses.filter(s => s !== RewardStatus.CHO_KHEN_THUONG_50K);
+          next = next.filter((s) => s !== RewardStatus.CHO_KHEN_THUONG_50K);
         } else if (status === RewardStatus.CHO_KHEN_THUONG_20) {
-          newStatuses = newStatuses.filter(s => s !== RewardStatus.DA_KHEN_THUONG_20);
+          next = next.filter((s) => s !== RewardStatus.DA_KHEN_THUONG_20);
         } else if (status === RewardStatus.DA_KHEN_THUONG_20) {
-          newStatuses = newStatuses.filter(s => s !== RewardStatus.CHO_KHEN_THUONG_20);
+          next = next.filter((s) => s !== RewardStatus.CHO_KHEN_THUONG_20);
         }
-
-        return newStatuses;
+        return next;
       });
     };
 
     const handleConfirm = () => {
-      handleRewardStatusesChange(row._id, selectedStatuses);
+      onRewardStatusesChange(row._id, selectedStatuses);
       handleClose();
     };
 
-    const currentStatuses: RewardStatus[] = (row as any).rewardStatuses || [];
+    const getRewardTone = (status: RewardStatus): BadgeTone =>
+      status === RewardStatus.CHO_KHEN_THUONG_50K || status === RewardStatus.CHO_KHEN_THUONG_20
+        ? SEMANTIC_TONES.review
+        : SEMANTIC_TONES.success;
 
-    // Ở chế độ chỉ xem: chỉ hiển thị chip, không mở menu
     if (isViewOnly) {
-      if (currentStatuses.length === 0) {
-        return <Typography variant="body2" color="text.secondary">-</Typography>;
+      if (rewardStatuses.length === 0) {
+        return (
+          <Typography variant="body2" sx={{ color: '#64748B' }}>
+            —
+          </Typography>
+        );
       }
       return (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'center' }}>
-          {currentStatuses.map((status) => (
-            <Chip
-              key={status}
-              label={RewardStatusLabels[status]}
-              size="small"
-              sx={{
-                backgroundColor:
-                  status === RewardStatus.CHO_KHEN_THUONG_50K || status === RewardStatus.CHO_KHEN_THUONG_20
-                    ? '#FF9800' // Màu cam cho "Chờ"
-                    : '#4CAF50', // Màu xanh cho "Đã"
-                color: 'white',
-                fontWeight: 'bold',
-                fontSize: '0.7rem',
-                height: '20px'
-              }}
-            />
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-start' }}>
+          {rewardStatuses.map((status) => (
+            <React.Fragment key={status}>
+              {renderLozengePill(RewardStatusLabels[status], getRewardTone(status))}
+            </React.Fragment>
           ))}
         </Box>
       );
     }
 
-    // Ở chế độ edit: hiển thị chip có thể click
     return (
       <>
         <Box
+          component="button"
+          type="button"
+          onClick={handleOpen}
           sx={{
+            width: '100%',
+            alignSelf: 'stretch',
             display: 'flex',
             flexDirection: 'column',
+            alignItems: 'flex-start',
+            justifyContent: 'flex-start',
             gap: 0.5,
-            alignItems: 'center',
+            p: 0,
+            m: 0,
+            background: 'transparent',
+            border: 'none',
+            borderRadius: '6px',
             cursor: 'pointer',
-            width: '100%'
+            fontFamily: 'inherit',
+            textAlign: 'left',
+            '&:hover': {
+              opacity: 0.9,
+            },
+            '&:focus-visible': {
+              outline: '2px solid #2563EB',
+              outlineOffset: '2px',
+            },
           }}
-          onClick={handleOpen}
         >
-          {currentStatuses.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">-</Typography>
+          {rewardStatuses.length === 0 ? (
+            <Box
+              component="span"
+              sx={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                height: 24,
+                px: 0.875,
+                borderRadius: '6px',
+                border: '1px dashed #CBD5E1',
+                color: '#64748B',
+                fontSize: '0.75rem',
+                fontWeight: 500,
+              }}
+            >
+              —
+            </Box>
           ) : (
-            currentStatuses.map((status) => (
-              <Chip
-                key={status}
-                label={RewardStatusLabels[status]}
-                size="small"
-                sx={{
-                  backgroundColor:
-                    status === RewardStatus.CHO_KHEN_THUONG_50K || status === RewardStatus.CHO_KHEN_THUONG_20
-                      ? '#FF9800' // Màu cam cho "Chờ"
-                      : '#4CAF50', // Màu xanh cho "Đã"
-                  color: 'white',
-                  fontWeight: 'bold',
-                  fontSize: '0.7rem',
-                  height: '20px'
-                }}
-              />
+            rewardStatuses.map((status) => (
+              <React.Fragment key={status}>
+                {renderLozengePill(RewardStatusLabels[status], getRewardTone(status))}
+              </React.Fragment>
             ))
           )}
         </Box>
@@ -1425,16 +774,16 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           anchorEl={anchorEl}
           open={open}
           onClose={handleClose}
-          PaperProps={{
-            sx: { minWidth: 250 }
-          }}
+          onClick={(e) => e.stopPropagation()}
+          PaperProps={{ sx: { minWidth: 250 } }}
         >
-          <Box sx={{ p: 1 }}>
+          <Box sx={{ p: 1.5 }}>
             {Object.values(RewardStatus).map((status) => (
               <FormControlLabel
                 key={status}
                 control={
                   <Checkbox
+                    size="small"
                     checked={selectedStatuses.includes(status)}
                     onChange={() => handleToggleStatus(status)}
                   />
@@ -1443,7 +792,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                 sx={{ display: 'block', mb: 0.5 }}
               />
             ))}
-            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 2 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 1.5 }}>
               <Button size="small" onClick={handleClose}>
                 Hủy
               </Button>
@@ -1455,1095 +804,3486 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         </Menu>
       </>
     );
-  };
+  }
+);
+RewardStatusCell.displayName = 'RewardStatusCell';
 
-  const ImplementationStatusCell: React.FC<{ row: Idea }> = ({ row }) => {
+interface RewardCalculationMethodCellProps {
+  row: Idea;
+  isViewOnly: boolean;
+  onMethodChange: (id: string, method: RewardCalculationMethod | undefined) => void;
+}
+
+const RewardCalculationMethodCell = React.memo<RewardCalculationMethodCellProps>(
+  ({ row, isViewOnly, onMethodChange }) => {
     const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
     const open = Boolean(anchorEl);
-
-    const getImplementationStatusColor = (status: string) => {
-      switch (status) {
-        case 'Đề xuất mới': return '#2196F3';
-        case 'Xem xét': return '#FF9800';
-        case 'Phê duyệt': return '#4CAF50';
-        case 'Phản hồi phê duyệt': return '#9C27B0';
-        case 'Đang triển khai': return '#00BCD4';
-        case 'Lập báo cáo A3': return '#795548';
-        case 'Phê duyệt khen thưởng': return '#607D8B';
-        case 'Đã khen thưởng': return '#2E7D32';
-        case 'Không đạt': return '#F44336';
-        default: return '#757575';
-      }
-    };
+    const currentMethod = (row as any).rewardCalculationMethod as
+      | RewardCalculationMethod
+      | undefined;
 
     const handleOpen = (e: React.MouseEvent<HTMLElement>) => {
       e.stopPropagation();
+      if (isViewOnly) return;
       setAnchorEl(e.currentTarget);
     };
+
     const handleClose = () => setAnchorEl(null);
-    const selectImplementationStatus = (
-      s: '' | 'Đề xuất mới' | 'Xem xét' | 'Phê duyệt' | 'Phản hồi phê duyệt' | 'Đang triển khai' | 'Lập báo cáo A3' | 'Phê duyệt khen thưởng' | 'Đã khen thưởng' | 'Không đạt'
-    ) => {
-      handleImplementationStatusChange(row._id, s);
+
+    const handleSelectMethod = (method: RewardCalculationMethod | '') => {
+      onMethodChange(row._id, method || undefined);
       handleClose();
     };
 
-    // Nếu không có dữ liệu thì hiển thị trống, không lấy giá trị mặc định
-    const current = (row as any).implementationStatus || '';
+    const methodTone: BadgeTone = currentMethod
+      ? currentMethod === RewardCalculationMethod.PERCENT_20
+        ? SEMANTIC_TONES.review
+        : SEMANTIC_TONES.inbox
+      : SEMANTIC_TONES.archived;
 
-    // Ở chế độ chỉ xem: chỉ hiển thị chip, không mở menu
     if (isViewOnly) {
-      // Nếu trống thì hiển thị dấu gạch ngang
-      const displayText = current || '-';
-      return (
-        <Chip
-          label={displayText}
-          sx={{
-            backgroundColor: current ? getImplementationStatusColor(current) : '#e0e0e0',
-            color: current ? 'white' : '#757575',
-            fontWeight: 'bold',
-            fontSize: '0.75rem'
-          }}
-          size="small"
-        />
-      );
+      if (!currentMethod) {
+        return (
+          <Typography variant="body2" sx={{ color: '#64748B' }}>
+            —
+          </Typography>
+        );
+      }
+      return renderLozengePill(RewardCalculationMethodLabels[currentMethod], methodTone);
     }
 
     return (
       <>
-        <Chip
-          label={current || 'Chọn trạng thái'}
-          sx={{
-            backgroundColor: current ? getImplementationStatusColor(current) : '#e0e0e0',
-            color: current ? 'white' : '#757575',
-            fontWeight: 'bold',
-            fontSize: '0.75rem',
-            cursor: 'pointer'
-          }}
-          size="small"
-          onClick={handleOpen}
-        />
-        <Menu anchorEl={anchorEl} open={open} onClose={handleClose}>
-          <MenuItem onClick={() => selectImplementationStatus('' as any)}>Xóa/Để trống</MenuItem>
-          <MenuItem onClick={() => selectImplementationStatus('Đề xuất mới')}>Đề xuất mới</MenuItem>
-          <MenuItem onClick={() => selectImplementationStatus('Xem xét')}>Xem xét</MenuItem>
-          <MenuItem onClick={() => selectImplementationStatus('Phê duyệt')}>Phê duyệt</MenuItem>
-          <MenuItem onClick={() => selectImplementationStatus('Phản hồi phê duyệt')}>Phản hồi phê duyệt</MenuItem>
-          <MenuItem onClick={() => selectImplementationStatus('Đang triển khai')}>Đang triển khai</MenuItem>
-          <MenuItem onClick={() => selectImplementationStatus('Lập báo cáo A3')}>Lập báo cáo A3</MenuItem>
-          <MenuItem onClick={() => selectImplementationStatus('Phê duyệt khen thưởng')}>Phê duyệt khen thưởng</MenuItem>
-          <MenuItem onClick={() => selectImplementationStatus('Đã khen thưởng')}>Đã khen thưởng</MenuItem>
-          <MenuItem onClick={() => selectImplementationStatus('Không đạt')}>Không đạt</MenuItem>
+        {currentMethod ? (
+          renderLozengePill(RewardCalculationMethodLabels[currentMethod], methodTone, handleOpen)
+        ) : (
+          <Box
+            component="button"
+            type="button"
+            onClick={handleOpen}
+            sx={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 0.5,
+              height: 24,
+              px: 0.875,
+              borderRadius: '6px',
+              border: '1px dashed #CBD5E1',
+              backgroundColor: 'transparent',
+              color: '#64748B',
+              fontFamily: 'inherit',
+              fontSize: '0.75rem',
+              fontWeight: 500,
+              cursor: 'pointer',
+              '&:hover': {
+                backgroundColor: '#F1F5F9',
+                borderColor: '#94A3B8',
+              },
+              '&:focus-visible': {
+                outline: '2px solid #2563EB',
+                outlineOffset: '2px',
+              },
+            }}
+          >
+            <span>—</span>
+            <KeyboardArrowDownIcon aria-hidden="true" sx={{ fontSize: 14 }} />
+          </Box>
+        )}
+        <Menu
+          anchorEl={anchorEl}
+          open={open}
+          onClose={handleClose}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <MenuItem
+            onClick={() => handleSelectMethod('')}
+            sx={{ color: '#64748B', fontSize: '0.8125rem' }}
+          >
+            Xóa (để trống)
+          </MenuItem>
+          {Object.values(RewardCalculationMethod).map((method) => (
+            <MenuItem
+              key={method}
+              selected={method === currentMethod}
+              onClick={() => handleSelectMethod(method)}
+              sx={{ fontSize: '0.8125rem' }}
+            >
+              {RewardCalculationMethodLabels[method]}
+            </MenuItem>
+          ))}
         </Menu>
       </>
     );
+  }
+);
+RewardCalculationMethodCell.displayName = 'RewardCalculationMethodCell';
+
+// ==========================================
+// Main AdminDashboard Component
+// ==========================================
+
+const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const isSmallMobile = useMediaQuery(theme.breakpoints.down('sm'));
+
+  const [mobileViewMode, setMobileViewMode] = useState<'cards' | 'table'>('cards');
+
+  // Detail Drawer state
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [selectedIdeaForDetail, setSelectedIdeaForDetail] = useState<Idea | null>(null);
+  const [detailTab, setDetailTab] = useState<'detail' | 'history'>('detail');
+  const [detailHistoryTotal, setDetailHistoryTotal] = useState<number | null>(null);
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
+  const [isRaceConfigOpen, setIsRaceConfigOpen] = useState(false);
+
+  const [tableViewPreset, setTableViewPreset] = useState<TableViewPreset>(() => {
+    if (isViewOnly) return 'overview';
+    const savedPreset = localStorage.getItem('admin_table_view_preset') as TableViewPreset | null;
+    return savedPreset &&
+      ['overview', 'implementation', 'reward', 'all', 'custom'].includes(savedPreset)
+      ? savedPreset
+      : 'overview';
+  });
+
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
+
+  const [ideas, setIdeas] = useState<Idea[]>([]);
+  const ideasRef = useRef<Idea[]>(ideas);
+  ideasRef.current = ideas;
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [selectedIdea, setSelectedIdea] = useState<Idea | null>(null);
+  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [isEditMode, setIsEditMode] = useState(false);
+
+  // Filter states
+  const [statusFilter, setStatusFilter] = useState<IdeaStatus[]>([]);
+  const [departmentFilter, setDepartmentFilter] = useState<string[]>([]);
+  const [implementationDepartmentFilter, setImplementationDepartmentFilter] = useState<string[]>(
+    []
+  );
+  const [rewardStatusesFilter, setRewardStatusesFilter] = useState<RewardStatus[]>([]);
+  const [implementationStatusFilter, setImplementationStatusFilter] = useState<string>('');
+  const [rewardCalculationMethodFilter, setRewardCalculationMethodFilter] = useState<
+    RewardCalculationMethod | ''
+  >('');
+  const [ideaCodeFilter, setIdeaCodeFilter] = useState('');
+  const [fullNameFilter, setFullNameFilter] = useState('');
+  const [ideaTextFilter, setIdeaTextFilter] = useState('');
+  const [submissionDateFromFilter, setSubmissionDateFromFilter] = useState('');
+  const [submissionDateToFilter, setSubmissionDateToFilter] = useState('');
+  const [rewardApprovalDateFromFilter, setRewardApprovalDateFromFilter] = useState('');
+  const [rewardApprovalDateToFilter, setRewardApprovalDateToFilter] = useState('');
+
+  const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
+  const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
+
+  // Lightbox state
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [lightboxTitle, setLightboxTitle] = useState<string>('');
+
+  // Reward status transition dialog state
+  const [isRewardStatusDialogOpen, setIsRewardStatusDialogOpen] = useState(false);
+  const [pendingStatusChange, setPendingStatusChange] = useState<{
+    ideaId: string;
+    newStatus: IdeaStatus;
+    oldStatus: IdeaStatus;
+  } | null>(null);
+
+  const [paginationModel, setPaginationModel] = useState({
+    pageSize: 10,
+    page: 0,
+  });
+
+  const [mobilePage, setMobilePage] = useState(0);
+  const mobilePageSize = 10;
+
+  const topScrollRef = useRef<HTMLDivElement>(null);
+  const dataGridRef = useRef<HTMLDivElement>(null);
+
+  const presetFields = useMemo<Record<Exclude<TableViewPreset, 'custom'>, Set<string>>>(
+    () => ({
+      overview: new Set(
+        isViewOnly
+          ? ['ideaCode', 'submitterSummary', 'ideaSummary', 'status', 'rewardStatuses']
+          : [
+            'ideaCode',
+            'submitterSummary',
+            'ideaSummary',
+            'status',
+            'implementationSummary',
+            'valueSummary',
+            'actions',
+          ]
+      ),
+      implementation: new Set([
+        'ideaCode',
+        'submitterSummary',
+        'ideaSummary',
+        'status',
+        'implementationSummary',
+        'note',
+        'actions',
+      ]),
+      reward: new Set([
+        'ideaCode',
+        'submitterSummary',
+        'status',
+        'rewardStatuses',
+        'valueSummary',
+        'rewardCalculationMethod',
+        'rewardApprovalDate',
+        'actions',
+      ]),
+      all: new Set(isViewOnly ? Array.from(VIEW_ONLY_FIELDS) : Array.from(ALL_COLUMN_FIELDS)),
+    }),
+    [isViewOnly]
+  );
+
+  const buildVisibilityModel = useCallback(
+    (preset: Exclude<TableViewPreset, 'custom'>) => {
+      const visibleFields = presetFields[preset];
+      const model: Record<string, boolean> = {};
+      ALL_GRID_COLUMN_FIELDS.forEach((field) => {
+        model[field] = visibleFields.has(field);
+      });
+      return model;
+    },
+    [presetFields]
+  );
+
+  const [columnVisibilityModel, setColumnVisibilityModel] = useState<Record<string, boolean>>(
+    () => {
+      if (!isViewOnly && tableViewPreset === 'custom') {
+        try {
+          const saved = localStorage.getItem('admin_column_visibility');
+          if (saved) return JSON.parse(saved);
+        } catch { }
+      }
+      const initialPreset = tableViewPreset === 'custom' ? 'overview' : tableViewPreset;
+      const visibleFields = isViewOnly
+        ? initialPreset === 'all'
+          ? VIEW_ONLY_FIELDS
+          : new Set(['ideaCode', 'submitterSummary', 'ideaSummary', 'status', 'rewardStatuses'])
+        : initialPreset === 'implementation'
+          ? new Set([
+            'ideaCode',
+            'submitterSummary',
+            'ideaSummary',
+            'status',
+            'implementationSummary',
+            'note',
+            'actions',
+          ])
+          : initialPreset === 'reward'
+            ? new Set([
+              'ideaCode',
+              'submitterSummary',
+              'status',
+              'rewardStatuses',
+              'valueSummary',
+              'rewardCalculationMethod',
+              'rewardApprovalDate',
+              'actions',
+            ])
+            : initialPreset === 'all'
+              ? new Set<string>(Array.from(ALL_COLUMN_FIELDS))
+              : new Set([
+                'ideaCode',
+                'submitterSummary',
+                'ideaSummary',
+                'status',
+                'implementationSummary',
+                'valueSummary',
+                'actions',
+              ]);
+      const model: Record<string, boolean> = {};
+      ALL_GRID_COLUMN_FIELDS.forEach((field) => {
+        model[field] = visibleFields.has(field);
+      });
+      return model;
+    }
+  );
+
+  useEffect(() => {
+    if (isViewOnly) return;
+    try {
+      localStorage.setItem('admin_column_visibility', JSON.stringify(columnVisibilityModel));
+      localStorage.setItem('admin_table_view_preset', tableViewPreset);
+    } catch { }
+  }, [columnVisibilityModel, tableViewPreset, isViewOnly]);
+
+  const resetPages = useCallback(() => {
+    setPaginationModel((prev) => (prev.page === 0 ? prev : { ...prev, page: 0 }));
+    setMobilePage(0);
+  }, []);
+
+  const handleTableViewPresetChange = (
+    _event: React.MouseEvent<HTMLElement>,
+    nextPreset: TableViewPreset | null
+  ) => {
+    if (!nextPreset || nextPreset === 'custom') return;
+    setTableViewPreset(nextPreset);
+    setColumnVisibilityModel(buildVisibilityModel(nextPreset));
+    resetPages();
   };
 
-  const parseFieldFromIdea = (ideaText: string | undefined, key: 'Giải pháp' | 'Lợi ích') => {
-    if (!ideaText) return '';
-    const lines = ideaText.split(/\n+/);
-    const line = lines.find(l => l.trim().toLowerCase().startsWith(key.toLowerCase())) || '';
-    return line.replace(/^.*?:\s*/, '').trim();
+  const [colMenuAnchor, setColMenuAnchor] = useState<null | HTMLElement>(null);
+  const [toolsMenuAnchor, setToolsMenuAnchor] = useState<null | HTMLElement>(null);
+  const isColMenuOpen = Boolean(colMenuAnchor);
+
+  const openColMenu = (e: React.MouseEvent<HTMLElement>) => {
+    if (tableViewPreset !== 'all' && tableViewPreset !== 'custom') {
+      setTableViewPreset('all');
+      setColumnVisibilityModel(buildVisibilityModel('all'));
+    }
+    setColMenuAnchor(e.currentTarget);
+  };
+  const closeColMenu = () => setColMenuAnchor(null);
+
+  const handleToggleColumn = (field: string) => {
+    setTableViewPreset('custom');
+    setColumnVisibilityModel((prev) => ({ ...prev, [field]: !prev[field] }));
   };
 
-  const getPureIdeaText = (ideaText: string | undefined) => {
-    if (!ideaText) return '';
-    const lines = ideaText.split(/\n+/);
-    const filtered = lines.filter(l => {
-      const t = l.trim().toLowerCase();
-      return !(t.startsWith('giải pháp:') || t.startsWith('lợi ích:'));
+  const handleSelectAllColumns = () => {
+    setTableViewPreset('custom');
+    const allSelected = ALL_COLUMN_FIELDS.every((field) => columnVisibilityModel[field]);
+    const newModel: Record<string, boolean> = {};
+    ALL_COLUMN_FIELDS.forEach((field) => {
+      newModel[field] = !allSelected;
     });
-    return filtered.join('\n').trim();
+    setColumnVisibilityModel(newModel);
   };
 
-  const truncateTextToMaxLines = (text: string | undefined, maxLines = 10, maxChars = 400): string => {
-    if (!text) return '';
-    const lines = text.split('\n');
-    if (lines.length > maxLines) {
-      return lines.slice(0, maxLines).join('\n') + '...';
+  const allColumnsSelected = ALL_COLUMN_FIELDS.every((field) => columnVisibilityModel[field]);
+
+  const fetchIdeas = useCallback(async () => {
+    try {
+      const response = await api.get(isViewOnly ? '/ideas/public' : '/ideas');
+      const raw = response.data;
+      const list: Idea[] = Array.isArray(raw) ? raw : raw.ideas || raw.data || [];
+      setIdeas(list);
+      setHistoryRefreshKey((prev) => prev + 1);
+      setSelectedIdeaForDetail((prev) => {
+        if (!prev) return prev;
+        return list.find((item) => item._id === prev._id) || prev;
+      });
+    } catch (err: any) {
+      if (err.response?.status === 401) navigate('/login');
+      else setError('Không thể tải dữ liệu ý tưởng');
+    } finally {
+      setLoading(false);
     }
-    if (text.length > maxChars) {
-      return text.slice(0, maxChars) + '...';
+  }, [isViewOnly, navigate]);
+
+  useEffect(() => {
+    fetchIdeas();
+  }, [fetchIdeas]);
+
+  // Apply filters from URL query params (e.g., drill-down from /statistics)
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+
+    setStatusFilter([]);
+    setDepartmentFilter([]);
+    setImplementationDepartmentFilter([]);
+    setRewardStatusesFilter([]);
+    setRewardCalculationMethodFilter('');
+    setImplementationStatusFilter('');
+    setIdeaCodeFilter('');
+    setFullNameFilter('');
+    setIdeaTextFilter('');
+    setSubmissionDateFromFilter('');
+    setSubmissionDateToFilter('');
+    setRewardApprovalDateFromFilter('');
+    setRewardApprovalDateToFilter('');
+
+    const dept = params.get('department');
+    if (dept) {
+      setDepartmentFilter([dept]);
     }
-    return text;
+
+    const status = params.get('status');
+    if (status) {
+      const validStatuses = status
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s): s is IdeaStatus => Object.values(IdeaStatus).includes(s as IdeaStatus));
+      if (validStatuses.length > 0) {
+        setStatusFilter(validStatuses);
+      }
+    }
+
+    const implementationStatus = params.get('implementationStatus');
+    if (implementationStatus) {
+      setImplementationStatusFilter(implementationStatus);
+    }
+
+    const rewardStatusesParam = params.get('rewardStatuses');
+    if (
+      rewardStatusesParam &&
+      Object.values(RewardStatus).includes(rewardStatusesParam as RewardStatus)
+    ) {
+      setRewardStatusesFilter([rewardStatusesParam as RewardStatus]);
+    }
+
+    const dateFrom = params.get('dateFrom');
+    const dateTo = params.get('dateTo');
+    const filterType = params.get('filterType');
+
+    if (dateFrom || dateTo) {
+      if (filterType === 'reward') {
+        if (dateFrom) setRewardApprovalDateFromFilter(dateFrom);
+        if (dateTo) setRewardApprovalDateToFilter(dateTo);
+      } else {
+        if (dateFrom) setSubmissionDateFromFilter(dateFrom);
+        if (dateTo) setSubmissionDateToFilter(dateTo);
+      }
+    }
+
+    const fullName = params.get('fullName');
+    if (fullName) setFullNameFilter(fullName);
+
+    resetPages();
+  }, [location.search, resetPages]);
+
+  // ==========================================
+  // Filter Handlers (all call resetPages)
+  // ==========================================
+
+  const handleStatusFilterChange = (event: SelectChangeEvent<IdeaStatus[]>) => {
+    const value = event.target.value;
+    setStatusFilter(typeof value === 'string' ? (value.split(',') as IdeaStatus[]) : value);
+    resetPages();
   };
 
-  // Handler for opening lightbox
-  const handleImageClick = (imageUrl: string, title: string) => {
+  const handleDepartmentFilterChange = (event: SelectChangeEvent<string[]>) => {
+    const value = event.target.value;
+    setDepartmentFilter(typeof value === 'string' ? value.split(',') : value);
+    resetPages();
+  };
+
+  const handleImplementationDepartmentFilterChange = (event: SelectChangeEvent<string[]>) => {
+    const value = event.target.value;
+    setImplementationDepartmentFilter(typeof value === 'string' ? value.split(',') : value);
+    resetPages();
+  };
+
+  const handleRewardStatusesFilterChange = (event: SelectChangeEvent<RewardStatus[]>) => {
+    const value = event.target.value;
+    setRewardStatusesFilter(
+      typeof value === 'string' ? (value.split(',') as RewardStatus[]) : value
+    );
+    resetPages();
+  };
+
+  const handleRewardCalculationMethodFilterChange = (
+    event: SelectChangeEvent<RewardCalculationMethod | ''>
+  ) => {
+    setRewardCalculationMethodFilter(event.target.value as RewardCalculationMethod | '');
+    resetPages();
+  };
+
+  const handleImplementationStatusFilterChange = (event: SelectChangeEvent<string>) => {
+    setImplementationStatusFilter(event.target.value);
+    resetPages();
+  };
+
+  const handleIdeaCodeFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setIdeaCodeFilter(event.target.value);
+    resetPages();
+  };
+
+  const handleFullNameFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setFullNameFilter(event.target.value);
+    resetPages();
+  };
+
+  const handleIdeaTextFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setIdeaTextFilter(event.target.value);
+    resetPages();
+  };
+
+  const handleSubmissionDateFromFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setSubmissionDateFromFilter(event.target.value);
+    resetPages();
+  };
+
+  const handleSubmissionDateToFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setSubmissionDateToFilter(event.target.value);
+    resetPages();
+  };
+
+  const handleRewardApprovalDateFromFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setRewardApprovalDateFromFilter(event.target.value);
+    resetPages();
+  };
+
+  const handleRewardApprovalDateToFilter = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setRewardApprovalDateToFilter(event.target.value);
+    resetPages();
+  };
+
+  const handleClearAllFilters = useCallback(() => {
+    setStatusFilter([]);
+    setDepartmentFilter([]);
+    setImplementationDepartmentFilter([]);
+    setRewardStatusesFilter([]);
+    setRewardCalculationMethodFilter('');
+    setImplementationStatusFilter('');
+    setIdeaCodeFilter('');
+    setFullNameFilter('');
+    setIdeaTextFilter('');
+    setSubmissionDateFromFilter('');
+    setSubmissionDateToFilter('');
+    setRewardApprovalDateFromFilter('');
+    setRewardApprovalDateToFilter('');
+    resetPages();
+  }, [resetPages]);
+
+  // ==========================================
+  // Mutation Handlers
+  // ==========================================
+
+  const handleRewardCalculationMethodChange = useCallback(
+    async (id: string, method: RewardCalculationMethod | undefined) => {
+      if (isViewOnly) return;
+      try {
+        await api.put(`/ideas/${id}`, { rewardCalculationMethod: method || null });
+        fetchIdeas();
+      } catch (err: any) {
+        if (err.response?.status === 401) {
+          clearSession();
+          navigate('/login');
+        } else {
+          setError('Không thể cập nhật phương thức tính thưởng');
+        }
+      }
+    },
+    [isViewOnly, fetchIdeas, navigate]
+  );
+
+  const updateStatus = useCallback(
+    async (id: string, status: IdeaStatus, rewardStatuses?: RewardStatus[]) => {
+      try {
+        const updateData: Record<string, unknown> = { status };
+        if (rewardStatuses !== undefined) {
+          updateData.rewardStatuses = rewardStatuses;
+        }
+        await api.put(`/ideas/${id}`, updateData);
+        fetchIdeas();
+      } catch (err: any) {
+        if (err.response?.status === 401) {
+          clearSession();
+          navigate('/login');
+        } else {
+          setError('Không thể cập nhật trạng thái');
+        }
+      }
+    },
+    [fetchIdeas, navigate]
+  );
+
+  const handleStatusChange = useCallback(
+    async (id: string, status: IdeaStatus) => {
+      if (isViewOnly) return;
+      const currentIdea = ideasRef.current.find((i) => i._id === id);
+      if (!currentIdea) return;
+
+      const normalizedOldStatus = normalizeIdeaStatus(currentIdea.status);
+
+      const earlyStageStatuses = [
+        IdeaStatus.DE_NGHI_MOI,
+        IdeaStatus.XEM_XET,
+        IdeaStatus.CHO_PHE_DUYET,
+      ];
+      const laterStageStatuses = [
+        IdeaStatus.TRIEN_KHAI,
+        IdeaStatus.KHONG_PHU_HOP,
+        IdeaStatus.LUU_Y_TUONG,
+        IdeaStatus.BAO_CAO_A3,
+        IdeaStatus.KHEN_THUONG,
+        IdeaStatus.DONE,
+        IdeaStatus.REJECTED,
+      ];
+
+      if (earlyStageStatuses.includes(normalizedOldStatus) && laterStageStatuses.includes(status)) {
+        setPendingStatusChange({ ideaId: id, newStatus: status, oldStatus: normalizedOldStatus });
+        setIsRewardStatusDialogOpen(true);
+        return;
+      }
+
+      await updateStatus(id, status);
+    },
+    [isViewOnly, updateStatus]
+  );
+
+  const handleRewardStatusConfirm = async (selectedStatuses: RewardStatus[]) => {
+    if (!pendingStatusChange) return;
+
+    let validStatuses = [...selectedStatuses];
+    if (
+      validStatuses.includes(RewardStatus.CHO_KHEN_THUONG_50K) &&
+      validStatuses.includes(RewardStatus.DA_KHEN_THUONG_50K)
+    ) {
+      validStatuses = validStatuses.filter((s) => s !== RewardStatus.DA_KHEN_THUONG_50K);
+    }
+    if (
+      validStatuses.includes(RewardStatus.CHO_KHEN_THUONG_20) &&
+      validStatuses.includes(RewardStatus.DA_KHEN_THUONG_20)
+    ) {
+      validStatuses = validStatuses.filter((s) => s !== RewardStatus.DA_KHEN_THUONG_20);
+    }
+
+    await updateStatus(pendingStatusChange.ideaId, pendingStatusChange.newStatus, validStatuses);
+    setPendingStatusChange(null);
+    setIsRewardStatusDialogOpen(false);
+  };
+
+  const handleRewardStatusDialogClose = () => {
+    setPendingStatusChange(null);
+    setIsRewardStatusDialogOpen(false);
+  };
+
+  const handleRewardStatusesChange = useCallback(
+    async (id: string, rewardStatuses: RewardStatus[]) => {
+      if (isViewOnly) return;
+      try {
+        let validStatuses = [...rewardStatuses];
+        if (
+          validStatuses.includes(RewardStatus.CHO_KHEN_THUONG_50K) &&
+          validStatuses.includes(RewardStatus.DA_KHEN_THUONG_50K)
+        ) {
+          validStatuses = validStatuses.filter((s) => s !== RewardStatus.CHO_KHEN_THUONG_50K);
+        }
+        if (
+          validStatuses.includes(RewardStatus.CHO_KHEN_THUONG_20) &&
+          validStatuses.includes(RewardStatus.DA_KHEN_THUONG_20)
+        ) {
+          validStatuses = validStatuses.filter((s) => s !== RewardStatus.CHO_KHEN_THUONG_20);
+        }
+
+        await api.put(`/ideas/${id}`, { rewardStatuses: validStatuses });
+        fetchIdeas();
+      } catch (err: any) {
+        if (err.response?.status === 401) {
+          clearSession();
+          navigate('/login');
+        } else {
+          setError('Không thể cập nhật tình trạng khen thưởng');
+        }
+      }
+    },
+    [isViewOnly, fetchIdeas, navigate]
+  );
+
+  const handleImplementationStatusChange = useCallback(
+    async (id: string, implementationStatus: ImplementationStatusValue) => {
+      if (isViewOnly) return;
+      try {
+        await api.put(`/ideas/${id}`, { implementationStatus } as any);
+        fetchIdeas();
+      } catch (err: any) {
+        if (err.response?.status === 401) {
+          clearSession();
+          navigate('/login');
+        } else {
+          setError('Không thể cập nhật trạng thái triển khai');
+        }
+      }
+    },
+    [isViewOnly, fetchIdeas, navigate]
+  );
+
+  const handleDelete = useCallback(
+    async (id: string) => {
+      if (isViewOnly) return;
+      if (window.confirm('Bạn có chắc chắn muốn xóa ý tưởng này?')) {
+        try {
+          await api.delete(`/ideas/${id}`);
+          fetchIdeas();
+        } catch (err: any) {
+          if (err.response?.status === 401) {
+            clearSession();
+            navigate('/login');
+          } else {
+            setError('Không thể xóa ý tưởng');
+          }
+        }
+      }
+    },
+    [isViewOnly, fetchIdeas, navigate]
+  );
+
+  const handleEdit = useCallback(
+    (idea: Idea) => {
+      if (isViewOnly) return;
+      setSelectedIdea(idea);
+      setIsEditMode(true);
+      setIsDialogOpen(true);
+    },
+    [isViewOnly]
+  );
+
+  const handleAdd = useCallback(() => {
+    if (isViewOnly) return;
+    setSelectedIdea(null);
+    setIsEditMode(false);
+    setIsDialogOpen(true);
+  }, [isViewOnly]);
+
+  const handleSave = async (ideaData: Partial<Idea>) => {
+    if (isViewOnly) return;
+    try {
+      if (isEditMode && selectedIdea) {
+        await api.put(`/ideas/${selectedIdea._id}`, ideaData);
+      } else {
+        await api.post('/ideas/admin', ideaData);
+      }
+      fetchIdeas();
+      setIsDialogOpen(false);
+    } catch (err: any) {
+      if (err.response?.status === 401) {
+        clearSession();
+        navigate('/login');
+      } else {
+        setError('Không thể lưu ý tưởng');
+      }
+      throw err;
+    }
+  };
+
+  // ==========================================
+  // Memoized Filter Options & Filtered Lists
+  // ==========================================
+
+  const uniqueDepartments = useMemo(
+    () => Array.from(new Set(ideas.map((i) => i.department))).filter(Boolean).sort(),
+    [ideas]
+  );
+
+  const uniqueImplementationDepartments = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          ideas
+            .map((i) => (i as any).implementationDepartment)
+            .filter(Boolean)
+            .flatMap((val: unknown) => {
+              if (Array.isArray(val)) return val.map((s) => String(s).trim()).filter(Boolean);
+              if (typeof val === 'string') {
+                return val
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+              }
+              return [];
+            })
+        )
+      ).sort(),
+    [ideas]
+  );
+
+  const uniqueImplementationStatuses = useMemo(() => {
+    const extra = ideas
+      .map((i) => (i as any).implementationStatus as string | undefined)
+      .filter((s): s is string => Boolean(s && s.trim()));
+    return Array.from(new Set<string>([...IMPLEMENTATION_STATUS_OPTIONS, ...extra]));
+  }, [ideas]);
+
+  // Base filtered ideas: applies ALL filters EXCEPT statusFilter (powers Pipeline Strip counts!)
+  const baseFilteredIdeas = useMemo(() => {
+    const normCode = normalizeSearchText(ideaCodeFilter.trim());
+    const normName = normalizeSearchText(fullNameFilter.trim());
+    const normText = normalizeSearchText(ideaTextFilter.trim());
+
+    return ideas.filter((idea) => {
+      const matchesIdeaCode =
+        normCode === '' || normalizeSearchText((idea as any).ideaCode || '').includes(normCode);
+
+      const effectiveFullName = String((idea as any).fullName || '').trim() || 'Chưa cung cấp tên';
+      const matchesFullName =
+        normName === '' || normalizeSearchText(effectiveFullName).includes(normName);
+
+      const matchesIdeaText =
+        normText === '' ||
+        normalizeSearchText((idea as any).idea || '').includes(normText) ||
+        normalizeSearchText((idea as any).solution || '').includes(normText) ||
+        normalizeSearchText((idea as any).benefit || '').includes(normText) ||
+        normalizeSearchText((idea as any).benefitOutcome || '').includes(normText);
+
+      const matchesDepartment =
+        departmentFilter.length === 0 || departmentFilter.includes((idea as any).department);
+
+      let matchesImplementationDepartment = true;
+      if (implementationDepartmentFilter.length > 0) {
+        const rawImplDept = (idea as any).implementationDepartment;
+        const ideaDepts: string[] = Array.isArray(rawImplDept)
+          ? rawImplDept.map((s: unknown) => String(s).trim()).filter(Boolean)
+          : typeof rawImplDept === 'string'
+            ? rawImplDept
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+            : [];
+        matchesImplementationDepartment = implementationDepartmentFilter.some((dep) =>
+          ideaDepts.includes(dep)
+        );
+      }
+
+      const matchesImplementationStatus =
+        !implementationStatusFilter ||
+        (idea as any).implementationStatus === implementationStatusFilter;
+
+      let matchesRewardStatuses = true;
+      if (rewardStatusesFilter.length > 0) {
+        const ideaRewardStatuses: RewardStatus[] = (idea as any).rewardStatuses || [];
+        matchesRewardStatuses = rewardStatusesFilter.some((filterStatus) =>
+          ideaRewardStatuses.includes(filterStatus)
+        );
+      }
+
+      let matchesRewardCalculationMethod = true;
+      if (rewardCalculationMethodFilter) {
+        const ideaMethod = (idea as any).rewardCalculationMethod;
+        matchesRewardCalculationMethod =
+          Boolean(ideaMethod) && ideaMethod === rewardCalculationMethodFilter;
+      }
+
+      let matchesSubmissionDate = true;
+      if (submissionDateFromFilter || submissionDateToFilter) {
+        const subDateStr = toVietnamDateStr(idea.submissionDate);
+        if (!subDateStr) {
+          matchesSubmissionDate = false;
+        } else {
+          if (submissionDateFromFilter && subDateStr < submissionDateFromFilter) {
+            matchesSubmissionDate = false;
+          }
+          if (submissionDateToFilter && subDateStr > submissionDateToFilter) {
+            matchesSubmissionDate = false;
+          }
+        }
+      }
+
+      let matchesRewardApprovalDate = true;
+      if (rewardApprovalDateFromFilter || rewardApprovalDateToFilter) {
+        const rewardDateStr = toVietnamDateStr((idea as any).rewardApprovalDate);
+        if (!rewardDateStr) {
+          matchesRewardApprovalDate = false;
+        } else {
+          if (rewardApprovalDateFromFilter && rewardDateStr < rewardApprovalDateFromFilter) {
+            matchesRewardApprovalDate = false;
+          }
+          if (rewardApprovalDateToFilter && rewardDateStr > rewardApprovalDateToFilter) {
+            matchesRewardApprovalDate = false;
+          }
+        }
+      }
+
+      return (
+        matchesIdeaCode &&
+        matchesFullName &&
+        matchesIdeaText &&
+        matchesDepartment &&
+        matchesImplementationDepartment &&
+        matchesImplementationStatus &&
+        matchesRewardStatuses &&
+        matchesRewardCalculationMethod &&
+        matchesSubmissionDate &&
+        matchesRewardApprovalDate
+      );
+    });
+  }, [
+    ideas,
+    ideaCodeFilter,
+    fullNameFilter,
+    ideaTextFilter,
+    departmentFilter,
+    implementationDepartmentFilter,
+    implementationStatusFilter,
+    rewardStatusesFilter,
+    rewardCalculationMethodFilter,
+    submissionDateFromFilter,
+    submissionDateToFilter,
+    rewardApprovalDateFromFilter,
+    rewardApprovalDateToFilter,
+  ]);
+
+  // Final filtered ideas: applies statusFilter on top of baseFilteredIdeas
+  const filteredIdeas = useMemo(() => {
+    if (statusFilter.length === 0) return baseFilteredIdeas;
+    return baseFilteredIdeas.filter((idea) =>
+      statusFilter.includes(normalizeIdeaStatus(idea.status))
+    );
+  }, [baseFilteredIdeas, statusFilter]);
+
+  const pipelineCounts = useMemo(() => {
+    let inbox = 0;
+    let review = 0;
+    let execution = 0;
+    let completed = 0;
+
+    for (let i = 0; i < baseFilteredIdeas.length; i += 1) {
+      const st = normalizeIdeaStatus(baseFilteredIdeas[i].status);
+      if (st === IdeaStatus.DE_NGHI_MOI) inbox += 1;
+      else if (st === IdeaStatus.XEM_XET || st === IdeaStatus.CHO_PHE_DUYET) review += 1;
+      else if (st === IdeaStatus.TRIEN_KHAI || st === IdeaStatus.BAO_CAO_A3) execution += 1;
+      else if (st === IdeaStatus.DONE || st === IdeaStatus.KHEN_THUONG) completed += 1;
+    }
+
+    return {
+      all: baseFilteredIdeas.length,
+      inbox,
+      review,
+      execution,
+      completed,
+    };
+  }, [baseFilteredIdeas]);
+
+  const totalBenefitValue = useMemo(
+    () =>
+      filteredIdeas.reduce((sum, idea) => sum + (Number((idea as any).benefitValue) || 0), 0),
+    [filteredIdeas]
+  );
+
+  // ==========================================
+  // Lightbox & Detail Drawer Helpers
+  // ==========================================
+
+  const handleImageClick = useCallback((imageUrl: string, title: string) => {
     setLightboxImage(imageUrl);
     setLightboxTitle(title);
     setLightboxOpen(true);
-  };
+  }, []);
 
-  const handleCloseLightbox = () => {
+  const handleCloseLightbox = useCallback(() => {
     setLightboxOpen(false);
     setLightboxImage(null);
     setLightboxTitle('');
-  };
+  }, []);
 
-  const openIdeaDetails = (idea: Idea, initialTab: 'detail' | 'history' = 'detail') => {
-    setSelectedIdeaForDetail(idea);
-    setDetailTab(isViewOnly ? 'detail' : initialTab);
-    setDetailHistoryTotal(null);
-    setDetailModalOpen(true);
-  };
-
-  const formatCurrency = (value: unknown) => {
-    const numericValue = Number(value) || 0;
-    return numericValue > 0 ? `${numericValue.toLocaleString('vi-VN')} đ` : '-';
-  };
-
-  const columns: GridColDef[] = [
-    {
-      field: 'ideaCode',
-      headerName: 'Mã ý tưởng',
-      width: 120,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => (
-        <div
-          style={{
-            whiteSpace: 'normal',
-            wordWrap: 'break-word',
-            width: '100%',
-            textAlign: 'center'
-          }}
-        >
-          {params.value || '-'}
-        </div>
-      )
-
+  const openIdeaDetails = useCallback(
+    (idea: Idea, initialTab: 'detail' | 'history' = 'detail') => {
+      setSelectedIdeaForDetail(idea);
+      setDetailTab(isViewOnly ? 'detail' : initialTab);
+      setDetailHistoryTotal(null);
+      setDetailModalOpen(true);
     },
-    {
-      field: 'submitterSummary',
-      headerName: 'Người đề xuất',
-      minWidth: 160,
-      flex: 0.85,
-      sortable: false,
-      align: 'left',
-      headerAlign: 'left',
-      renderCell: (params) => (
-        <Box sx={{ width: '100%', py: 0.5, textAlign: 'left' }}>
-          <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', lineHeight: 1.35, textAlign: 'left' }}>
-            {(params.row as Idea).fullName || 'Chưa cung cấp tên'}
-          </Typography>
-          <Typography variant="caption" sx={{ display: 'block', color: '#64748b', lineHeight: 1.35, textAlign: 'left' }}>
-            {(params.row as Idea).department || 'Chưa có đơn vị'}
-          </Typography>
-          <Typography variant="caption" sx={{ display: 'block', color: '#94a3b8', mt: 0.5, textAlign: 'left' }}>
-            {(params.row as Idea).submissionDate
-              ? new Date((params.row as Idea).submissionDate).toLocaleDateString('vi-VN')
-              : '-'}
-          </Typography>
-        </Box>
-      )
-    },
-    {
-      field: 'ideaSummary',
-      headerName: 'Ý tưởng',
-      minWidth: 190,
-      flex: 1.2,
-      sortable: false,
-      align: 'left',
-      headerAlign: 'left',
-      renderCell: (params) => {
-        const rawText = getPureIdeaText((params.row as Idea).idea);
-        const text = truncateTextToMaxLines(rawText, 10, 400);
-        return (
+    [isViewOnly]
+  );
+
+  const currentDetailIndex = useMemo(
+    () =>
+      selectedIdeaForDetail
+        ? filteredIdeas.findIndex((item) => item._id === selectedIdeaForDetail._id)
+        : -1,
+    [selectedIdeaForDetail, filteredIdeas]
+  );
+
+  const handlePrevIdea = () => {
+    if (currentDetailIndex > 0) {
+      setSelectedIdeaForDetail(filteredIdeas[currentDetailIndex - 1]);
+      setDetailHistoryTotal(null);
+    }
+  };
+
+  const handleNextIdea = () => {
+    if (currentDetailIndex >= 0 && currentDetailIndex < filteredIdeas.length - 1) {
+      setSelectedIdeaForDetail(filteredIdeas[currentDetailIndex + 1]);
+      setDetailHistoryTotal(null);
+    }
+  };
+
+  // ==========================================
+  // DataGrid Columns (968px Overview Budget)
+  // ==========================================
+
+  const todayVnStr = useMemo(() => toVietnamDateStr(new Date()), []);
+
+  const columns = useMemo<GridColDef[]>(
+    () => [
+      {
+        field: 'ideaCode',
+        headerName: 'Mã ý tưởng',
+        width: 112,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => <Box sx={ideaCodeBadgeSx}>{params.value || '—'}</Box>,
+      },
+      {
+        field: 'submitterSummary',
+        headerName: 'Người đề xuất',
+        minWidth: 140,
+        flex: 0.85,
+        sortable: true,
+        align: 'left',
+        headerAlign: 'left',
+        valueGetter: (params) => {
+          const d = (params.row as Idea).submissionDate;
+          return d ? new Date(d).getTime() : 0;
+        },
+        renderCell: (params) => {
+          const row = params.row as Idea;
+          return (
+            <Box sx={{ width: '100%', minWidth: 0, textAlign: 'left' }}>
+              <Typography
+                sx={{
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                  color: '#0F172A',
+                  lineHeight: 1.35,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {row.fullName || 'Chưa cung cấp tên'}
+              </Typography>
+              <Typography
+                sx={{
+                  display: 'block',
+                  fontSize: '0.75rem',
+                  color: '#475569',
+                  lineHeight: 1.35,
+                  mt: 0.25,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {row.department || 'Chưa có đơn vị'}
+              </Typography>
+              <Typography
+                sx={{
+                  display: 'block',
+                  fontSize: '0.75rem',
+                  color: '#64748B',
+                  fontVariantNumeric: 'tabular-nums',
+                  lineHeight: 1.35,
+                  mt: 0.25,
+                }}
+              >
+                {row.submissionDate
+                  ? new Date(row.submissionDate).toLocaleDateString('vi-VN')
+                  : '—'}
+              </Typography>
+            </Box>
+          );
+        },
+      },
+      {
+        field: 'ideaSummary',
+        headerName: 'Ý tưởng',
+        minWidth: 192,
+        flex: 1.65,
+        sortable: false,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => {
+          const row = params.row as Idea;
+          const { title, excerpt } = parseCleanIdeaPreview(row.idea, row.department, row.solution);
+          return (
+            <Box sx={{ width: '100%', minWidth: 0, textAlign: 'left' }}>
+              <Typography
+                sx={{
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                  color: '#0F172A',
+                  lineHeight: 1.4,
+                  wordBreak: 'break-word',
+                  overflowWrap: 'anywhere',
+                  display: '-webkit-box',
+                  WebkitLineClamp: excerpt ? 2 : 3,
+                  WebkitBoxOrient: 'vertical',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {title}
+              </Typography>
+              {excerpt && (
+                <Typography
+                  sx={{
+                    mt: 0.25,
+                    fontSize: '0.78125rem',
+                    color: '#475569',
+                    lineHeight: 1.45,
+                    wordBreak: 'break-word',
+                    overflowWrap: 'anywhere',
+                    display: '-webkit-box',
+                    WebkitLineClamp: 1,
+                    WebkitBoxOrient: 'vertical',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {excerpt}
+                </Typography>
+              )}
+            </Box>
+          );
+        },
+      },
+      {
+        field: 'status',
+        headerName: 'Trạng thái',
+        width: 148,
+        align: 'left',
+        headerAlign: 'left',
+        sortable: true,
+        renderCell: (params) => (
+          <StatusCell
+            row={params.row as Idea}
+            isViewOnly={isViewOnly}
+            onStatusChange={handleStatusChange}
+          />
+        ),
+      },
+      {
+        field: 'implementationSummary',
+        headerName: 'Triển khai',
+        minWidth: 142,
+        flex: 0.9,
+        sortable: true,
+        align: 'left',
+        headerAlign: 'left',
+        valueGetter: (params) => {
+          const d = (params.row as any).expectedCompletionDate;
+          return d ? new Date(d).getTime() : 0;
+        },
+        renderCell: (params) => {
+          const row = params.row as Idea;
+          const implementationDepartment = (row as any).implementationDepartment as
+            | string
+            | undefined;
+          const expectedDate = (row as any).expectedCompletionDate;
+          const expectedDateStr = toVietnamDateStr(expectedDate);
+          const normStatus = normalizeIdeaStatus(row.status);
+          const isOverdue =
+            Boolean(expectedDateStr) &&
+            Boolean(todayVnStr) &&
+            expectedDateStr < todayVnStr &&
+            normStatus !== IdeaStatus.DONE &&
+            normStatus !== IdeaStatus.REJECTED &&
+            normStatus !== IdeaStatus.KHONG_PHU_HOP;
+
+          return (
+            <Box
+              sx={{
+                width: '100%',
+                minWidth: 0,
+                textAlign: 'left',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+              }}
+            >
+              <ImplementationStatusCell
+                row={row}
+                isViewOnly={isViewOnly}
+                onImplementationStatusChange={handleImplementationStatusChange}
+              />
+              <Typography
+                sx={{
+                  display: 'block',
+                  width: '100%',
+                  fontSize: '0.75rem',
+                  color: '#475569',
+                  mt: 0.375,
+                  lineHeight: 1.35,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  textAlign: 'left',
+                }}
+              >
+                {implementationDepartment || 'Chưa phân công'}
+              </Typography>
+              <Typography
+                sx={{
+                  display: 'block',
+                  fontSize: '0.75rem',
+                  color: isOverdue ? '#DC2626' : '#64748B',
+                  fontWeight: isOverdue ? 500 : 400,
+                  mt: 0.25,
+                  lineHeight: 1.35,
+                  textAlign: 'left',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                Hạn:{' '}
+                {expectedDate ? new Date(expectedDate).toLocaleDateString('vi-VN') : 'Chưa đặt'}
+              </Typography>
+            </Box>
+          );
+        },
+      },
+      {
+        field: 'valueSummary',
+        headerName: 'Hiệu quả',
+        minWidth: 118,
+        flex: 0.65,
+        sortable: true,
+        align: 'left',
+        headerAlign: 'left',
+        valueGetter: (params) => Number((params.row as any).benefitValue) || 0,
+        renderCell: (params) => {
+          const row = params.row as any;
+          const hasBenefit = Number(row.benefitValue) > 0;
+          const hasReward = Number(row.rewardAmount) > 0;
+          if (!hasBenefit && !hasReward) {
+            return (
+              <Typography
+                variant="body2"
+                sx={{ color: '#64748B', textAlign: 'left', width: '100%' }}
+              >
+                —
+              </Typography>
+            );
+          }
+          return (
+            <Box sx={{ width: '100%', minWidth: 0, textAlign: 'left' }}>
+              {hasBenefit && (
+                <>
+                  <Typography
+                    sx={{
+                      display: 'block',
+                      fontSize: '0.6875rem',
+                      color: '#64748B',
+                      lineHeight: 1.25,
+                      textAlign: 'left',
+                    }}
+                  >
+                    Làm lợi
+                  </Typography>
+                  <Typography
+                    sx={{
+                      fontSize: '0.8125rem',
+                      fontWeight: 600,
+                      color: '#047857',
+                      lineHeight: 1.35,
+                      textAlign: 'left',
+                      fontVariantNumeric: 'tabular-nums',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {formatCurrency(row.benefitValue)}
+                  </Typography>
+                </>
+              )}
+              {hasReward && (
+                <Typography
+                  sx={{
+                    display: 'block',
+                    fontSize: '0.75rem',
+                    color: '#64748B',
+                    mt: hasBenefit ? 0.375 : 0,
+                    lineHeight: 1.35,
+                    textAlign: 'left',
+                  }}
+                >
+                  Thưởng:{' '}
+                  <Box
+                    component="span"
+                    sx={{
+                      whiteSpace: 'nowrap',
+                      fontWeight: 600,
+                      color: '#0F172A',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {formatCurrency(row.rewardAmount)}
+                  </Box>
+                </Typography>
+              )}
+            </Box>
+          );
+        },
+      },
+      {
+        field: 'beforeImage',
+        headerName: 'Hình trước',
+        width: 150,
+        align: 'center',
+        headerAlign: 'center',
+        renderCell: (params) => {
+          const row = params.row as any;
+          const imageUrl = resolveImageUrl(
+            row.beforeImage,
+            row.beforeImageUrl,
+            row.beforeImagePath
+          );
+          return (
+            <Box sx={{ width: '100%', display: 'flex', justifyContent: 'center' }}>
+              {imageUrl ? (
+                <Box
+                  component="img"
+                  src={imageUrl}
+                  alt="Trước"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleImageClick(imageUrl, `Hình trước - ${row.ideaCode || 'N/A'}`);
+                  }}
+                  sx={{
+                    maxWidth: 130,
+                    maxHeight: 76,
+                    objectFit: 'contain',
+                    borderRadius: '6px',
+                    border: '1px solid #E2E8F0',
+                    cursor: 'pointer',
+                    '&:hover': { borderColor: '#94A3B8' },
+                  }}
+                />
+              ) : (
+                <Typography variant="body2" sx={{ color: '#64748B' }}>
+                  —
+                </Typography>
+              )}
+            </Box>
+          );
+        },
+      },
+      {
+        field: 'afterImage',
+        headerName: 'Hình sau',
+        width: 150,
+        align: 'center',
+        headerAlign: 'center',
+        renderCell: (params) => {
+          const row = params.row as any;
+          const imageUrl = resolveImageUrl(row.afterImage, row.afterImageUrl, row.afterImagePath);
+          return (
+            <Box sx={{ width: '100%', display: 'flex', justifyContent: 'center' }}>
+              {imageUrl ? (
+                <Box
+                  component="img"
+                  src={imageUrl}
+                  alt="Sau"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleImageClick(imageUrl, `Hình sau - ${row.ideaCode || 'N/A'}`);
+                  }}
+                  sx={{
+                    maxWidth: 130,
+                    maxHeight: 76,
+                    objectFit: 'contain',
+                    borderRadius: '6px',
+                    border: '1px solid #E2E8F0',
+                    cursor: 'pointer',
+                    '&:hover': { borderColor: '#94A3B8' },
+                  }}
+                />
+              ) : (
+                <Typography variant="body2" sx={{ color: '#64748B' }}>
+                  —
+                </Typography>
+              )}
+            </Box>
+          );
+        },
+      },
+      {
+        field: 'fullName',
+        headerName: 'Họ và tên',
+        width: 170,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => (
           <Typography
             variant="body2"
             sx={{
               width: '100%',
-              py: 0.5,
+              fontSize: '0.8125rem',
+              fontWeight: 500,
+              color: '#0F172A',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {params.value || '—'}
+          </Typography>
+        ),
+      },
+      {
+        field: 'department',
+        headerName: 'Đơn vị',
+        width: 170,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => (
+          <Typography
+            variant="body2"
+            sx={{
+              width: '100%',
+              fontSize: '0.8125rem',
+              color: '#334155',
+              lineHeight: 1.4,
+              wordBreak: 'break-word',
+            }}
+          >
+            {params.value || '—'}
+          </Typography>
+        ),
+      },
+      {
+        field: 'idea',
+        headerName: 'Ý tưởng',
+        width: 260,
+        align: 'left',
+        headerAlign: 'left',
+        valueGetter: (params) => getPureIdeaText((params.row as any).idea),
+        renderCell: (params) => {
+          const text = truncateTextToMaxLines(params.value, 4, 260);
+          return (
+            <Typography
+              variant="body2"
+              sx={{
+                width: '100%',
+                fontSize: '0.8125rem',
+                color: '#0F172A',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                display: '-webkit-box',
+                WebkitLineClamp: 4,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                lineHeight: 1.45,
+              }}
+            >
+              {text || '—'}
+            </Typography>
+          );
+        },
+      },
+      {
+        field: 'solution',
+        headerName: 'Thực trạng',
+        width: 240,
+        align: 'left',
+        headerAlign: 'left',
+        valueGetter: (params) =>
+          (params.row as any).solution || parseFieldFromIdea((params.row as any).idea, 'Giải pháp'),
+        renderCell: (params) => {
+          const text = truncateTextToMaxLines(params.value, 4, 240);
+          return (
+            <Typography
+              variant="body2"
+              sx={{
+                width: '100%',
+                fontSize: '0.8125rem',
+                color: '#334155',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                display: '-webkit-box',
+                WebkitLineClamp: 4,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                lineHeight: 1.45,
+              }}
+            >
+              {text || '—'}
+            </Typography>
+          );
+        },
+      },
+      {
+        field: 'benefit',
+        headerName: 'Giải pháp',
+        width: 240,
+        align: 'left',
+        headerAlign: 'left',
+        valueGetter: (params) =>
+          (params.row as any).benefit || parseFieldFromIdea((params.row as any).idea, 'Lợi ích'),
+        renderCell: (params) => {
+          const text = truncateTextToMaxLines(params.value, 4, 240);
+          return (
+            <Typography
+              variant="body2"
+              sx={{
+                width: '100%',
+                fontSize: '0.8125rem',
+                color: '#334155',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                display: '-webkit-box',
+                WebkitLineClamp: 4,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                lineHeight: 1.45,
+              }}
+            >
+              {text || '—'}
+            </Typography>
+          );
+        },
+      },
+      {
+        field: 'benefitOutcome',
+        headerName: 'Lợi ích mang lại',
+        width: 220,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => {
+          const text = truncateTextToMaxLines((params.row as any).benefitOutcome, 4, 220);
+          return (
+            <Typography
+              variant="body2"
+              sx={{
+                width: '100%',
+                fontSize: '0.8125rem',
+                color: '#334155',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                display: '-webkit-box',
+                WebkitLineClamp: 4,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                lineHeight: 1.45,
+              }}
+            >
+              {text || '—'}
+            </Typography>
+          );
+        },
+      },
+      {
+        field: 'resourcesUsed',
+        headerName: 'Nguồn lực sử dụng',
+        width: 200,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => {
+          const text = truncateTextToMaxLines((params.row as any).resourcesUsed, 4, 200);
+          return (
+            <Typography
+              variant="body2"
+              sx={{
+                width: '100%',
+                fontSize: '0.8125rem',
+                color: '#334155',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                display: '-webkit-box',
+                WebkitLineClamp: 4,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                lineHeight: 1.45,
+              }}
+            >
+              {text || '—'}
+            </Typography>
+          );
+        },
+      },
+      {
+        field: 'calculationDescription',
+        headerName: 'Mô tả cách tính',
+        width: 220,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => {
+          const text = truncateTextToMaxLines((params.row as any).calculationDescription, 4, 220);
+          return (
+            <Typography
+              variant="body2"
+              sx={{
+                width: '100%',
+                fontSize: '0.8125rem',
+                color: '#334155',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                display: '-webkit-box',
+                WebkitLineClamp: 4,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                lineHeight: 1.45,
+              }}
+            >
+              {text || '—'}
+            </Typography>
+          );
+        },
+      },
+      {
+        field: 'scalingOpportunity',
+        headerName: 'Cơ hội nhân rộng phát triển',
+        width: 220,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => {
+          const text = truncateTextToMaxLines((params.row as any).scalingOpportunity, 4, 220);
+          return (
+            <Typography
+              variant="body2"
+              sx={{
+                width: '100%',
+                fontSize: '0.8125rem',
+                color: '#334155',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                display: '-webkit-box',
+                WebkitLineClamp: 4,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                lineHeight: 1.45,
+              }}
+            >
+              {text || '—'}
+            </Typography>
+          );
+        },
+      },
+      {
+        field: 'rewardStatuses',
+        headerName: 'Tình trạng khen thưởng',
+        width: 210,
+        align: 'left',
+        headerAlign: 'left',
+        sortable: false,
+        renderCell: (params) => (
+          <RewardStatusCell
+            row={params.row as Idea}
+            isViewOnly={isViewOnly}
+            onRewardStatusesChange={handleRewardStatusesChange}
+          />
+        ),
+      },
+      {
+        field: 'submissionDate',
+        headerName: 'Thời gian nộp',
+        width: 155,
+        align: 'left',
+        headerAlign: 'left',
+        valueGetter: (params) => {
+          if (!params.value) return '';
+          return new Date(params.value).toLocaleString('vi-VN');
+        },
+      },
+      {
+        field: 'implementationDepartment',
+        headerName: 'Phòng ban triển khai',
+        width: 180,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => (
+          <Typography
+            variant="body2"
+            sx={{
+              width: '100%',
+              fontSize: '0.8125rem',
+              color: '#334155',
+              lineHeight: 1.4,
+              wordBreak: 'break-word',
+            }}
+          >
+            {params.value || '—'}
+          </Typography>
+        ),
+      },
+      {
+        field: 'note',
+        headerName: 'Ghi chú',
+        width: 190,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => (
+          <Typography
+            variant="body2"
+            sx={{
+              width: '100%',
+              fontSize: '0.8125rem',
+              color: '#334155',
               whiteSpace: 'pre-wrap',
               wordBreak: 'break-word',
-              overflowWrap: 'anywhere',
-              lineHeight: 1.4,
-              maxHeight: '14em',
-              color: '#334155',
               display: '-webkit-box',
-              WebkitLineClamp: 10,
+              WebkitLineClamp: 4,
               WebkitBoxOrient: 'vertical',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
-              textAlign: 'left',
+              lineHeight: 1.45,
             }}
           >
-            {text || 'Không có nội dung'}
+            {params.value || '—'}
           </Typography>
-        );
-      }
-    },
-    {
-      field: 'implementationSummary',
-      headerName: 'Triển khai',
-      minWidth: 170,
-      flex: 0.9,
-      sortable: false,
-      align: 'left',
-      headerAlign: 'left',
-      renderCell: (params) => {
-        const row = params.row as Idea;
-        const implementationDepartment = (row as any).implementationDepartment;
-        const expectedDate = (row as any).expectedCompletionDate;
-        return (
-          <Box sx={{ width: '100%', py: 0.5, textAlign: 'left', display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
-            <ImplementationStatusCell row={row} />
-            <Typography variant="caption" sx={{ display: 'block', color: '#64748b', mt: 0.75, lineHeight: 1.35, textAlign: 'left' }}>
-              {implementationDepartment || 'Chưa phân công đơn vị'}
-            </Typography>
+        ),
+      },
+      {
+        field: 'benefitValue',
+        headerName: 'Giá trị làm lợi (VND)',
+        width: 160,
+        align: 'right',
+        headerAlign: 'right',
+        renderCell: (params) => (
+          <Typography
+            variant="body2"
+            sx={{
+              width: '100%',
+              textAlign: 'right',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+              color: '#047857',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {params.value ? Number(params.value).toLocaleString('vi-VN') : '0'}
+          </Typography>
+        ),
+      },
+      {
+        field: 'rewardAmount',
+        headerName: 'Tiền thưởng (VND)',
+        width: 150,
+        align: 'right',
+        headerAlign: 'right',
+        renderCell: (params) => (
+          <Typography
+            variant="body2"
+            sx={{
+              width: '100%',
+              textAlign: 'right',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+              color: '#1D4ED8',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {params.value ? Number(params.value).toLocaleString('vi-VN') : '0'}
+          </Typography>
+        ),
+      },
+      {
+        field: 'rewardApprovalDate',
+        headerName: 'Ngày duyệt khen thưởng',
+        width: 170,
+        align: 'left',
+        headerAlign: 'left',
+        valueGetter: (params) => {
+          if (!params.value) return '';
+          return new Date(params.value).toLocaleString('vi-VN', {
+            timeZone: 'Asia/Ho_Chi_Minh',
+          });
+        },
+        renderCell: (params) => {
+          const val = (params.row as any).rewardApprovalDate;
+          return (
             <Typography
-              variant="caption"
-              sx={{ display: 'block', color: expectedDate ? '#475569' : '#94a3b8', mt: 0.25, textAlign: 'left' }}
+              variant="body2"
+              sx={{
+                fontSize: '0.8125rem',
+                color: '#334155',
+                fontVariantNumeric: 'tabular-nums',
+              }}
             >
-              Hạn: {expectedDate ? new Date(expectedDate).toLocaleDateString('vi-VN') : 'Chưa đặt'}
+              {val
+                ? new Date(val).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+                : '—'}
             </Typography>
-          </Box>
-        );
-      }
-    },
-    {
-      field: 'valueSummary',
-      headerName: 'Hiệu quả',
-      minWidth: 135,
-      flex: 0.7,
-      sortable: false,
-      align: 'left',
-      headerAlign: 'left',
-      renderCell: (params) => {
-        const row = params.row as any;
-        return (
-          <Box sx={{ width: '100%', py: 0.5, textAlign: 'left' }}>
-            <Typography variant="caption" sx={{ display: 'block', color: '#64748b', textAlign: 'left' }}>
-              Giá trị làm lợi
-            </Typography>
-            <Typography variant="body2" sx={{ fontWeight: 700, color: '#15803d', textAlign: 'left' }}>
-              {formatCurrency(row.benefitValue)}
-            </Typography>
-            <Typography variant="caption" sx={{ display: 'block', color: '#64748b', mt: 0.5, textAlign: 'left' }}>
-              Thưởng: <Box component="span" sx={{ fontWeight: 700, color: '#c2410c' }}>{formatCurrency(row.rewardAmount)}</Box>
-            </Typography>
-          </Box>
-        );
-      }
-    },
-    {
-      field: 'beforeImage',
-      headerName: 'Hình trước',
-      width: 180,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => {
-        const row = params.row as any;
-        const isBase64Before =
-          typeof row.beforeImage === 'string' && row.beforeImage.startsWith('data:image');
-        const imageUrl =
-          (isBase64Before ? row.beforeImage : null) ||
-          row.beforeImageUrl ||
-          (row.beforeImagePath ? `${window.location.origin}${row.beforeImagePath}` : null) ||
-          row.beforeImage;
-        return (
-          <div style={{ width: '100%', display: 'flex', justifyContent: 'center' }}>
-            {imageUrl ? (
-              <img
-                src={imageUrl}
-                alt="Trước"
-                onClick={() => handleImageClick(
-                  imageUrl,
-                  `Hình trước - ${(params.row as any).ideaCode || 'N/A'}`
-                )}
-                style={{
-                  maxWidth: 160,
-                  maxHeight: 100,
-                  objectFit: 'contain',
-                  borderRadius: 6,
-                  cursor: 'pointer',
-                  transition: 'transform 0.2s, box-shadow 0.2s',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.transform = 'scale(1.05)';
-                  e.currentTarget.style.boxShadow = '0 4px 8px rgba(0,0,0,0.2)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.transform = 'scale(1)';
-                  e.currentTarget.style.boxShadow = 'none';
-                }}
-              />
-            ) : (
-              <span style={{ color: '#999' }}>—</span>
-            )}
-          </div>
-        );
-      }
-    },
-    {
-      field: 'afterImage',
-      headerName: 'Hình sau',
-      width: 180,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => {
-        const row = params.row as any;
-        const isBase64After =
-          typeof row.afterImage === 'string' && row.afterImage.startsWith('data:image');
-        const imageUrl =
-          (isBase64After ? row.afterImage : null) ||
-          row.afterImageUrl ||
-          (row.afterImagePath ? `${window.location.origin}${row.afterImagePath}` : null) ||
-          row.afterImage;
-        return (
-          <div style={{ width: '100%', display: 'flex', justifyContent: 'center' }}>
-            {imageUrl ? (
-              <img
-                src={imageUrl}
-                alt="Sau"
-                onClick={() => handleImageClick(
-                  imageUrl,
-                  `Hình sau - ${(params.row as any).ideaCode || 'N/A'}`
-                )}
-                style={{
-                  maxWidth: 160,
-                  maxHeight: 100,
-                  objectFit: 'contain',
-                  borderRadius: 6,
-                  cursor: 'pointer',
-                  transition: 'transform 0.2s, box-shadow 0.2s',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.transform = 'scale(1.05)';
-                  e.currentTarget.style.boxShadow = '0 4px 8px rgba(0,0,0,0.2)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.transform = 'scale(1)';
-                  e.currentTarget.style.boxShadow = 'none';
-                }}
-              />
-            ) : (
-              <span style={{ color: '#999' }}>—</span>
-            )}
-          </div>
-        );
-      }
-    },
-    {
-      field: 'fullName',
-      headerName: 'Họ và tên',
-      width: 200,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => (
-        <div style={{
-          width: '100%',
-          textAlign: 'center',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap'
-        }}>
-          {params.value || '-'}
-        </div>
-      )
-
-    },
-    {
-      field: 'department',
-      headerName: 'Đơn vị',
-      width: 200,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => (
-        <div style={{
-          width: '100%',
-          textAlign: 'center',
-          whiteSpace: 'normal',
-          wordBreak: 'break-word',
-          lineHeight: 1.4
-        }}>
-          {params.value || '-'}
-        </div>
-      )
-
-    },
-    {
-      field: 'idea',
-      headerName: 'Ý tưởng ',
-      width: 300,
-      align: 'center',
-      headerAlign: 'center',
-      valueGetter: (params) => getPureIdeaText((params.row as any).idea),
-      renderCell: (params) => {
-        const text = truncateTextToMaxLines(params.value, 10, 400);
-        return (
-          <div style={{
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            width: '100%',
-            textAlign: 'left',
-            display: '-webkit-box',
-            WebkitLineClamp: 10,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            lineHeight: 1.4,
-            maxHeight: '14em',
-          }}>
-            {text || '-'}
-          </div>
-        );
-      }
-    },
-    {
-      field: 'solution',
-      headerName: 'Thực trạng',
-      width: 300,
-      align: 'center',
-      headerAlign: 'center',
-      valueGetter: (params) => (params.row as any).solution || parseFieldFromIdea((params.row as any).idea, 'Giải pháp'),
-      renderCell: (params) => {
-        const text = truncateTextToMaxLines(params.value, 10, 400);
-        return (
-          <div style={{
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            width: '100%',
-            textAlign: 'left',
-            display: '-webkit-box',
-            WebkitLineClamp: 10,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            lineHeight: 1.4,
-            maxHeight: '14em',
-          }}>
-            {text || '-'}
-          </div>
-        );
-      }
-
-    },
-    {
-      field: 'benefit',
-      headerName: 'Giải pháp',
-      width: 300,
-      align: 'center',
-      headerAlign: 'center',
-      valueGetter: (params) => (params.row as any).benefit || parseFieldFromIdea((params.row as any).idea, 'Lợi ích'),
-      renderCell: (params) => {
-        const text = truncateTextToMaxLines(params.value, 10, 400);
-        return (
-          <div style={{
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            width: '100%',
-            textAlign: 'left',
-            display: '-webkit-box',
-            WebkitLineClamp: 10,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            lineHeight: 1.4,
-            maxHeight: '14em',
-          }}>
-            {text || '-'}
-          </div>
-        );
-      }
-
-    },
-    {
-      field: 'benefitOutcome',
-      headerName: 'Lợi ích mang lại',
-      width: 300,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => {
-        const text = truncateTextToMaxLines((params.row as any).benefitOutcome, 10, 400);
-        return (
-          <div style={{
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            width: '100%',
-            textAlign: 'left',
-            display: '-webkit-box',
-            WebkitLineClamp: 10,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            lineHeight: 1.4,
-            maxHeight: '14em',
-          }}>
-            {text || ''}
-          </div>
-        );
-      }
-    },
-    {
-      field: 'resourcesUsed',
-      headerName: 'Nguồn lực sử dụng',
-      width: 300,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => {
-        const text = truncateTextToMaxLines((params.row as any).resourcesUsed, 10, 400);
-        return (
-          <div style={{
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            width: '100%',
-            textAlign: 'left',
-            display: '-webkit-box',
-            WebkitLineClamp: 10,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            lineHeight: 1.4,
-            maxHeight: '14em',
-          }}>
-            {text || ''}
-          </div>
-        );
-      }
-    },
-    {
-      field: 'calculationDescription',
-      headerName: 'Mô tả cách tính',
-      width: 300,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => {
-        const text = truncateTextToMaxLines((params.row as any).calculationDescription, 10, 400);
-        return (
-          <div style={{
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            width: '100%',
-            textAlign: 'left',
-            display: '-webkit-box',
-            WebkitLineClamp: 10,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            lineHeight: 1.4,
-            maxHeight: '14em',
-          }}>
-            {text || ''}
-          </div>
-        );
-      }
-    },
-    {
-      field: 'scalingOpportunity',
-      headerName: 'Cơ hội nhân rộng phát triển',
-      width: 300,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => {
-        const text = truncateTextToMaxLines((params.row as any).scalingOpportunity, 10, 400);
-        return (
-          <div style={{
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            width: '100%',
-            textAlign: 'left',
-            display: '-webkit-box',
-            WebkitLineClamp: 10,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            lineHeight: 1.4,
-            maxHeight: '14em',
-          }}>
-            {text || ''}
-          </div>
-        );
-      }
-    },
-    {
-      field: 'status',
-      headerName: 'Trạng thái',
-      width: 160,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => <StatusCell row={params.row} />,
-      sortable: true
-    },
-    {
-      field: 'rewardStatuses',
-      headerName: 'Tình trạng khen thưởng',
-      width: 250,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => <RewardStatusCell row={params.row} />,
-      sortable: false
-    },
-    {
-      field: 'submissionDate',
-      headerName: 'Thời gian nộp',
-      width: 180,
-      align: 'center',
-      headerAlign: 'center',
-      valueGetter: (params) => {
-        if (!params.value) return '';
-        return new Date(params.value).toLocaleString('vi-VN');
+          );
+        },
       },
-    },
+      {
+        field: 'rewardCalculationMethod',
+        headerName: 'Phương thức tính thưởng',
+        width: 185,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => (
+          <RewardCalculationMethodCell
+            row={params.row as Idea}
+            isViewOnly={isViewOnly}
+            onMethodChange={handleRewardCalculationMethodChange}
+          />
+        ),
+      },
+      {
+        field: 'implementationStatus',
+        headerName: 'Trạng thái triển khai',
+        width: 175,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => (
+          <ImplementationStatusCell
+            row={params.row as Idea}
+            isViewOnly={isViewOnly}
+            onImplementationStatusChange={handleImplementationStatusChange}
+          />
+        ),
+      },
+      {
+        field: 'expectedCompletionDate',
+        headerName: 'Hạn dự kiến hoàn thành',
+        width: 165,
+        align: 'left',
+        headerAlign: 'left',
+        valueGetter: (params) => {
+          if (!params.value) return '';
+          return new Date(params.value).toLocaleDateString('vi-VN');
+        },
+        renderCell: (params) => {
+          const val = (params.row as any).expectedCompletionDate;
+          return (
+            <Typography
+              variant="body2"
+              sx={{ fontSize: '0.8125rem', color: '#334155', fontVariantNumeric: 'tabular-nums' }}
+            >
+              {val ? new Date(val).toLocaleDateString('vi-VN') : '—'}
+            </Typography>
+          );
+        },
+      },
+      {
+        field: 'netReserveStatus',
+        headerName: 'Trạng thái duy trì/mở rộng',
+        width: 180,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => (
+          <Typography
+            variant="body2"
+            sx={{
+              width: '100%',
+              fontSize: '0.8125rem',
+              color: '#334155',
+              wordBreak: 'break-word',
+            }}
+          >
+            {(params.row as any).netReserveStatus || '—'}
+          </Typography>
+        ),
+      },
+      {
+        field: 'reasonNote',
+        headerName: 'Ghi chú lý do (Dừng/Hủy)',
+        width: 190,
+        align: 'left',
+        headerAlign: 'left',
+        renderCell: (params) => (
+          <Typography
+            variant="body2"
+            sx={{
+              width: '100%',
+              fontSize: '0.8125rem',
+              color: '#334155',
+              wordBreak: 'break-word',
+              display: '-webkit-box',
+              WebkitLineClamp: 4,
+              WebkitBoxOrient: 'vertical',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {(params.row as any).reasonNote || '—'}
+          </Typography>
+        ),
+      },
+      ...(!isViewOnly
+        ? [
+          {
+            field: 'actions',
+            headerName: 'Thao tác',
+            width: 116,
+            align: 'right',
+            headerAlign: 'right',
+            sortable: false,
+            renderCell: (params: any) => (
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 0.25 }}>
+                <Tooltip title="Xem chi tiết">
+                  <IconButton
+                    aria-label="Xem chi tiết"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openIdeaDetails(params.row as Idea, 'detail');
+                    }}
+                    size="small"
+                    sx={{
+                      width: 26,
+                      height: 26,
+                      p: 0,
+                      color: '#64748B',
+                      borderRadius: '6px',
+                      '&:hover': { color: '#0F172A', backgroundColor: '#F1F5F9' },
+                    }}
+                  >
+                    <VisibilityOutlinedIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title="Lịch sử chỉnh sửa">
+                  <IconButton
+                    aria-label="Xem lịch sử chỉnh sửa"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openIdeaDetails(params.row as Idea, 'history');
+                    }}
+                    size="small"
+                    sx={{
+                      width: 26,
+                      height: 26,
+                      p: 0,
+                      color: '#64748B',
+                      borderRadius: '6px',
+                      '&:hover': { color: '#0F172A', backgroundColor: '#F1F5F9' },
+                    }}
+                  >
+                    <HistoryIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title="Sửa">
+                  <IconButton
+                    aria-label="Sửa"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleEdit(params.row as Idea);
+                    }}
+                    size="small"
+                    sx={{
+                      width: 26,
+                      height: 26,
+                      p: 0,
+                      color: '#64748B',
+                      borderRadius: '6px',
+                      '&:hover': { color: '#0F172A', backgroundColor: '#F1F5F9' },
+                    }}
+                  >
+                    <EditOutlinedIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title="Xóa">
+                  <IconButton
+                    aria-label="Xóa"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleDelete((params.row as Idea)._id);
+                    }}
+                    size="small"
+                    sx={{
+                      width: 26,
+                      height: 26,
+                      p: 0,
+                      color: '#64748B',
+                      borderRadius: '6px',
+                      '&:hover': { color: '#DC2626', backgroundColor: '#FEF2F2' },
+                    }}
+                  >
+                    <DeleteOutlineIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Tooltip>
+              </Box>
+            ),
+          } as GridColDef,
+        ]
+        : []),
+    ],
+    [
+      isViewOnly,
+      todayVnStr,
+      handleStatusChange,
+      handleImplementationStatusChange,
+      handleRewardStatusesChange,
+      handleRewardCalculationMethodChange,
+      handleImageClick,
+      openIdeaDetails,
+      handleEdit,
+      handleDelete,
+    ]
+  );
 
-    {
-      field: 'implementationDepartment',
-      headerName: 'Phòng ban triển khai',
-      width: 200,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => (
-        <div style={{
-          width: '100%',
-          textAlign: 'left',
-          whiteSpace: 'normal',
-          wordBreak: 'break-word',
-          lineHeight: 1.35
-        }}>
-          {params.value || '-'}
-        </div>
-      )
-    },
-    {
-      field: 'note',
-      headerName: 'Ghi chú',
-      width: 200,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => (
-        <div style={{
-          whiteSpace: 'normal',
-          wordBreak: 'break-word',
-          width: '100%',
-          textAlign: 'left',
-          maxHeight: '180px',
-          overflowY: 'auto',
-          paddingRight: '8px',
-          scrollbarWidth: 'thin',
-          scrollbarColor: '#ccc transparent'
-        }}>
-          {params.value || ''}
-        </div>
-      )
-    },
-    {
-      field: 'benefitValue',
-      headerName: 'Giá trị làm lợi (VND)',
-      width: 180,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => (
-        <div style={{
-          width: '100%',
-          textAlign: 'right',
-          fontWeight: 'bold',
-          color: '#2E7D32'
-        }}>
-          {params.value ? params.value.toLocaleString('vi-VN') : '0'}
-        </div>
-      )
-    },
-    {
-      field: 'rewardAmount',
-      headerName: 'Tiền thưởng (VND)',
-      width: 180,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => (
-        <div style={{
-          width: '100%',
-          textAlign: 'right',
-          fontWeight: 'bold',
-          color: '#1976D2'
-        }}>
-          {params.value ? params.value.toLocaleString('vi-VN') : '0'}
-        </div>
-      )
-    },
-    {
-      field: 'rewardApprovalDate',
-      headerName: 'Ngày duyệt khen thưởng',
-      width: 200,
-      align: 'center',
-      headerAlign: 'center',
-      valueGetter: (params) => {
-        if (!params.value) return '';
-        // Date is stored in UTC, toLocaleString will convert to local timezone
-        const date = new Date(params.value);
-        return date.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+  // ==========================================
+  // Excel Export Handlers (100% Preserved)
+  // ==========================================
+
+  const handleExportExcel = async () => {
+    const fieldDisplayNames: Record<string, string> = {
+      ideaCode: 'Mã ý tưởng',
+      beforeImage: 'Hình trước',
+      afterImage: 'Hình sau',
+      fullName: 'Họ và tên',
+      department: 'Đơn vị',
+      idea: 'Ý tưởng',
+      solution: 'Thực trạng',
+      benefit: 'Giải pháp',
+      benefitOutcome: 'Lợi ích mang lại',
+      resourcesUsed: 'Nguồn lực sử dụng',
+      calculationDescription: 'Mô tả cách tính',
+      scalingOpportunity: 'Cơ hội nhân rộng phát triển',
+      status: 'Trạng thái',
+      rewardStatuses: 'Tình trạng khen thưởng',
+      rewardCalculationMethod: 'Phương thức tính thưởng',
+      implementationStatus: 'Trạng thái triển khai',
+      expectedCompletionDate: 'Hạn dự kiến hoàn thành',
+      netReserveStatus: 'Trạng thái duy trì/mở rộng',
+      reasonNote: 'Ghi chú lý do (Dừng/Hủy)',
+      implementationDepartment: 'Phòng ban triển khai',
+      note: 'Ghi chú',
+      benefitValue: 'Giá trị làm lợi (VND)',
+      rewardAmount: 'Tiền thưởng (VND)',
+      rewardApprovalDate: 'Ngày duyệt khen thưởng',
+      submissionDate: 'Ngày gửi',
+    };
+
+    const visibleGridFields = columns
+      .filter((col) => columnVisibilityModel[col.field] !== false)
+      .map((col) => col.field);
+
+    const summaryFieldMapping: Record<string, string[]> = {
+      submitterSummary: ['fullName', 'department', 'submissionDate'],
+      ideaSummary: ['idea'],
+      implementationSummary: [
+        'implementationStatus',
+        'implementationDepartment',
+        'expectedCompletionDate',
+      ],
+      valueSummary: ['benefitValue', 'rewardAmount'],
+    };
+
+    const visibleFields = Array.from(
+      new Set(visibleGridFields.flatMap((field) => summaryFieldMapping[field] || [field]))
+    ).filter((field) => field !== 'actions');
+
+    const exportData = filteredIdeas.map((idea) => {
+      const row: Record<string, any> = {};
+
+      visibleFields.forEach((field) => {
+        const displayName = fieldDisplayNames[field] || field;
+
+        if (field === 'beforeImage') {
+          const hasImg =
+            (idea as any).beforeImageUrl ||
+            (idea as any).beforeImagePath ||
+            (idea as any).beforeImage;
+          row[displayName] = hasImg ? 'Có' : 'Không';
+        } else if (field === 'afterImage') {
+          const hasImg =
+            (idea as any).afterImageUrl ||
+            (idea as any).afterImagePath ||
+            (idea as any).afterImage;
+          row[displayName] = hasImg ? 'Có' : 'Không';
+        } else if (field === 'benefitValue' || field === 'rewardAmount') {
+          const value = (idea as any)[field];
+          row[displayName] = value ? value.toLocaleString('vi-VN') : '0';
+        } else if (field === 'rewardApprovalDate') {
+          const date = (idea as any)[field];
+          row[displayName] = date
+            ? new Date(date).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+            : '';
+        } else if (field === 'expectedCompletionDate') {
+          const date = (idea as any)[field];
+          row[displayName] = date ? new Date(date).toLocaleDateString('vi-VN') : '';
+        } else if (field === 'submissionDate') {
+          row[displayName] = new Date((idea as any)[field]).toLocaleDateString('vi-VN');
+        } else if (field === 'idea') {
+          row[displayName] = (idea as any)[field] || '-';
+        } else if (field === 'status') {
+          row[displayName] = IdeaStatusLabels[normalizeIdeaStatus(idea.status)];
+        } else if (field === 'rewardStatuses') {
+          const rewardStatuses: RewardStatus[] = (idea as any).rewardStatuses || [];
+          row[displayName] =
+            rewardStatuses.length > 0
+              ? rewardStatuses.map((s) => RewardStatusLabels[s]).join(', ')
+              : '';
+        } else if (field === 'rewardCalculationMethod') {
+          const method = (idea as any)[field] as RewardCalculationMethod | undefined;
+          row[displayName] = method ? RewardCalculationMethodLabels[method] : '';
+        } else {
+          row[displayName] = (idea as any)[field] || '-';
+        }
+      });
+
+      return row;
+    });
+
+    const XLSX = await import('xlsx');
+    const ws = XLSX.utils.json_to_sheet(exportData);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Ý tưởng cải tiến');
+    XLSX.writeFile(wb, 'danh_sach_y_tuong.xlsx');
+  };
+
+  const handleExportExcelViewOnly = async () => {
+    const fieldDisplayNames: Record<string, string> = {
+      ideaCode: 'Mã ý tưởng',
+      fullName: 'Họ và tên',
+      department: 'Đơn vị',
+      idea: 'Ý tưởng',
+      status: 'Trạng thái',
+      rewardStatuses: 'Tình trạng khen thưởng',
+      rewardCalculationMethod: 'Phương thức tính thưởng',
+      beforeImage: 'Hình trước',
+      afterImage: 'Hình sau',
+      note: 'Ghi chú',
+    };
+
+    const visibleFields = Array.from(VIEW_ONLY_FIELDS).filter((field) => field !== 'actions');
+
+    const exportData = filteredIdeas.map((idea) => {
+      const row: Record<string, any> = {};
+
+      visibleFields.forEach((field) => {
+        const displayName = fieldDisplayNames[field] || field;
+
+        if (field === 'beforeImage') {
+          const hasImg =
+            (idea as any).beforeImageUrl ||
+            (idea as any).beforeImagePath ||
+            (idea as any).beforeImage;
+          row[displayName] = hasImg ? 'Có' : 'Không';
+        } else if (field === 'afterImage') {
+          const hasImg =
+            (idea as any).afterImageUrl ||
+            (idea as any).afterImagePath ||
+            (idea as any).afterImage;
+          row[displayName] = hasImg ? 'Có' : 'Không';
+        } else if (field === 'status') {
+          row[displayName] = IdeaStatusLabels[normalizeIdeaStatus(idea.status)];
+        } else if (field === 'rewardStatuses') {
+          const rewardStatuses: RewardStatus[] = (idea as any).rewardStatuses || [];
+          row[displayName] =
+            rewardStatuses.length > 0
+              ? rewardStatuses.map((s) => RewardStatusLabels[s]).join(', ')
+              : '';
+        } else if (field === 'rewardCalculationMethod') {
+          const method = (idea as any)[field] as RewardCalculationMethod | undefined;
+          row[displayName] = method ? RewardCalculationMethodLabels[method] : '';
+        } else {
+          row[displayName] = (idea as any)[field] || '-';
+        }
+      });
+
+      return row;
+    });
+
+    const XLSX = await import('xlsx');
+    const ws = XLSX.utils.json_to_sheet(exportData);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Ý tưởng cải tiến');
+    XLSX.writeFile(wb, 'danh_sach_y_tuong.xlsx');
+  };
+
+  // ==========================================
+  // Scroll Sync & Row Height
+  // ==========================================
+
+  const showFullWidthTable = tableViewPreset === 'all' || tableViewPreset === 'custom';
+  const getRowHeight = useCallback(() => 'auto' as const, []);
+
+  useEffect(() => {
+    if (!showFullWidthTable) return;
+    const topScrollElement = topScrollRef.current;
+    const dataGridElement = dataGridRef.current?.querySelector(
+      '.MuiDataGrid-virtualScroller'
+    ) as HTMLElement | null;
+
+    if (!topScrollElement || !dataGridElement) return;
+
+    const syncSpacerWidth = () => {
+      const invisibleContent = topScrollElement.querySelector('div') as HTMLElement | null;
+      if (invisibleContent) {
+        const w = dataGridElement.scrollWidth || 4800;
+        invisibleContent.style.width = `${w}px`;
+      }
+    };
+
+    syncSpacerWidth();
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(syncSpacerWidth);
+      resizeObserver.observe(dataGridElement);
+    }
+
+    const handleTopScroll = () => {
+      dataGridElement.scrollLeft = topScrollElement.scrollLeft;
+    };
+
+    const handleDataGridScroll = () => {
+      topScrollElement.scrollLeft = dataGridElement.scrollLeft;
+    };
+
+    topScrollElement.addEventListener('scroll', handleTopScroll);
+    dataGridElement.addEventListener('scroll', handleDataGridScroll);
+
+    return () => {
+      if (resizeObserver) resizeObserver.disconnect();
+      topScrollElement.removeEventListener('scroll', handleTopScroll);
+      dataGridElement.removeEventListener('scroll', handleDataGridScroll);
+    };
+  }, [filteredIdeas, showFullWidthTable, columnVisibilityModel]);
+
+  // ==========================================
+  // Filter Counts, Active Chips & Pipeline Items
+  // ==========================================
+
+  const activeFilterCount = [
+    departmentFilter.length > 0,
+    statusFilter.length > 0,
+    rewardStatusesFilter.length > 0,
+    Boolean(rewardCalculationMethodFilter),
+    implementationDepartmentFilter.length > 0,
+    Boolean(implementationStatusFilter),
+    Boolean(submissionDateFromFilter || submissionDateToFilter),
+    Boolean(rewardApprovalDateFromFilter || rewardApprovalDateToFilter),
+  ].filter(Boolean).length;
+
+  const hasAnyFilter =
+    activeFilterCount > 0 ||
+    Boolean(ideaCodeFilter.trim() || fullNameFilter.trim() || ideaTextFilter.trim());
+
+  const pipelineItems = useMemo(
+    () => [
+      {
+        id: 'all',
+        label: 'Tất cả',
+        statuses: [] as IdeaStatus[],
+        count: pipelineCounts.all,
+        dot: undefined as string | undefined,
       },
-      renderCell: (params) => (
-        <div style={{
-          width: '100%',
-          textAlign: 'center'
-        }}>
-          {(params.row as any).rewardApprovalDate
-            ? (() => {
-              // Date is stored in UTC, convert to Vietnam timezone (GMT+7)
-              const date = new Date((params.row as any).rewardApprovalDate);
-              return date.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
-            })()
-            : '-'}
-        </div>
-      )
-    },
-    {
-      field: 'rewardCalculationMethod',
-      headerName: 'Phương thức tính thưởng',
-      width: 200,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => <RewardCalculationMethodCell row={params.row as Idea} />
-    },
-    // 4 trường mới theo yêu cầu
-    {
-      field: 'implementationStatus',
-      headerName: 'Trạng thái triển khai',
-      width: 180,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => (
-        <div style={{
-          width: '100%',
-          textAlign: 'left',
-          whiteSpace: 'normal',
-          wordBreak: 'break-word'
-        }}>
-          {(params.row as any).implementationStatus || '-'}
-        </div>
-      )
-    },
-    {
-      field: 'expectedCompletionDate',
-      headerName: 'Hạn dự kiến hoàn thành',
-      width: 180,
-      align: 'center',
-      headerAlign: 'center',
-      valueGetter: (params) => {
-        if (!params.value) return '';
-        const date = new Date(params.value);
-        return date.toLocaleDateString('vi-VN');
+      {
+        id: 'new',
+        label: 'Đề nghị mới',
+        statuses: [IdeaStatus.DE_NGHI_MOI],
+        count: pipelineCounts.inbox,
+        dot: '#2563EB',
       },
-      renderCell: (params) => (
-        <div style={{
-          width: '100%',
-          textAlign: 'center'
-        }}>
-          {(params.row as any).expectedCompletionDate
-            ? (() => {
-              const date = new Date((params.row as any).expectedCompletionDate);
-              return date.toLocaleDateString('vi-VN');
-            })()
-            : '-'}
-        </div>
-      )
+      {
+        id: 'review',
+        label: 'Đang xem xét',
+        statuses: [IdeaStatus.XEM_XET, IdeaStatus.CHO_PHE_DUYET],
+        count: pipelineCounts.review,
+        dot: '#D97706',
+      },
+      {
+        id: 'execution',
+        label: 'Đang triển khai',
+        statuses: [IdeaStatus.TRIEN_KHAI, IdeaStatus.BAO_CAO_A3],
+        count: pipelineCounts.execution,
+        dot: '#0284C7',
+      },
+      {
+        id: 'done',
+        label: 'Hoàn thành',
+        statuses: [IdeaStatus.DONE, IdeaStatus.KHEN_THUONG],
+        count: pipelineCounts.completed,
+        dot: '#059669',
+      },
+    ],
+    [pipelineCounts]
+  );
+
+  const isPipelineItemActive = (statuses: IdeaStatus[]): boolean => {
+    if (statuses.length === 0) return statusFilter.length === 0;
+    return (
+      statusFilter.length === statuses.length && statuses.every((st) => statusFilter.includes(st))
+    );
+  };
+
+  const handlePipelineClick = (statuses: IdeaStatus[]) => {
+    if (statuses.length === 0) {
+      setStatusFilter([]);
+    } else if (isPipelineItemActive(statuses)) {
+      setStatusFilter([]);
+    } else {
+      setStatusFilter(statuses);
+    }
+    resetPages();
+  };
+
+  const isToolsMenuOpen = Boolean(toolsMenuAnchor);
+  const openToolsMenu = (e: React.MouseEvent<HTMLElement>) => setToolsMenuAnchor(e.currentTarget);
+  const closeToolsMenu = () => setToolsMenuAnchor(null);
+
+  const secondaryToolbarBtnSx = {
+    height: 34,
+    px: 1.25,
+    fontSize: '0.8125rem',
+    fontWeight: 500,
+    color: '#334155',
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    whiteSpace: 'nowrap',
+    '&:hover': {
+      borderColor: '#94A3B8',
+      backgroundColor: '#F8FAFC',
     },
-    {
-      field: 'netReserveStatus',
-      headerName: 'Trạng thái duy trì/mở rộng',
-      width: 180,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => (
-        <div style={{
-          width: '100%',
-          textAlign: 'left',
-          whiteSpace: 'normal',
-          wordBreak: 'break-word'
-        }}>
-          {(params.row as any).netReserveStatus || '-'}
-        </div>
-      )
+  } as const;
+
+  const ghostLinkBtnSx = {
+    height: 34,
+    px: 1,
+    fontSize: '0.8125rem',
+    fontWeight: 500,
+    color: '#475569',
+    whiteSpace: 'nowrap',
+    '&:hover': {
+      color: '#1D4ED8',
+      backgroundColor: '#EFF6FF',
     },
-    {
-      field: 'reasonNote',
-      headerName: 'Ghi chú lý do (Dừng/Hủy)',
-      width: 200,
-      align: 'center',
-      headerAlign: 'center',
-      renderCell: (params) => (
-        <div style={{
-          width: '100%',
-          textAlign: 'left',
-          whiteSpace: 'normal',
-          wordBreak: 'break-word'
-        }}>
-          {(params.row as any).reasonNote || '-'}
-        </div>
-      )
-    },
-    // Cột thao tác chỉ hiển thị trong chế độ admin đầy đủ
-    ...(!isViewOnly
-      ? [
-        {
-          field: 'actions',
-          headerName: 'Thao tác',
-          width: 156,
-          sortable: false,
-          renderCell: (params: any) => (
-            <Box sx={{ display: 'flex', alignItems: 'center' }}>
-              <Tooltip title="Xem chi tiết">
-                <IconButton
-                  color="default"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    openIdeaDetails(params.row, 'detail');
-                  }}
-                  size="small"
-                >
-                  <VisibilityIcon />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="Xem lịch sử chỉnh sửa">
-                <IconButton
-                  color="info"
-                  aria-label="Xem lịch sử chỉnh sửa"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    openIdeaDetails(params.row, 'history');
-                  }}
-                  size="small"
-                >
-                  <HistoryIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="Sửa">
-                <IconButton
-                  color="primary"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    handleEdit(params.row);
-                  }}
-                  size="small"
-                >
-                  <EditIcon />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="Xóa">
-                <IconButton
-                  color="error"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    handleDelete(params.row._id);
-                  }}
-                  size="small"
-                >
-                  <DeleteIcon />
-                </IconButton>
-              </Tooltip>
-            </Box>
-          ),
-        } as GridColDef
-      ]
-      : [])
-  ];
+  } as const;
+
+  // Detail Drawer image availability check
+  const detailImages = useMemo(() => {
+    if (!selectedIdeaForDetail) return { before: null, after: null, hasAny: false };
+    const row = selectedIdeaForDetail as any;
+    const before = resolveImageUrl(row.beforeImage, row.beforeImageUrl, row.beforeImagePath);
+    const after = resolveImageUrl(row.afterImage, row.afterImageUrl, row.afterImagePath);
+    return { before, after, hasAny: Boolean(before || after) };
+  }, [selectedIdeaForDetail]);
+
+  // Mobile table visibility flags combining summary columns
+  const showMobileCode = Boolean(columnVisibilityModel.ideaCode);
+  const showMobileSubmitter = Boolean(
+    columnVisibilityModel.fullName || columnVisibilityModel.submitterSummary
+  );
+  const showMobileDept = Boolean(
+    columnVisibilityModel.department || columnVisibilityModel.submitterSummary
+  );
+  const showMobileIdea = Boolean(
+    columnVisibilityModel.idea || columnVisibilityModel.ideaSummary
+  );
+  const showMobileStatus = Boolean(columnVisibilityModel.status);
+  const showMobileImpl = Boolean(
+    columnVisibilityModel.implementationStatus || columnVisibilityModel.implementationSummary
+  );
+  const showMobileBenefit = Boolean(
+    columnVisibilityModel.benefitValue || columnVisibilityModel.valueSummary
+  );
+  const showMobileReward = Boolean(
+    columnVisibilityModel.rewardAmount || columnVisibilityModel.valueSummary
+  );
+
+  // Active filter chips list (rendered when collapsed)
+  const activeChips: { key: string; label: string; onDelete: () => void }[] = [];
+  if (isMobile && fullNameFilter.trim()) {
+    activeChips.push({
+      key: 'fullName',
+      label: `Họ tên: ${fullNameFilter.trim()}`,
+      onDelete: () => {
+        setFullNameFilter('');
+        resetPages();
+      },
+    });
+  }
+  if (isMobile && ideaTextFilter.trim()) {
+    activeChips.push({
+      key: 'ideaText',
+      label: `Nội dung: ${ideaTextFilter.trim()}`,
+      onDelete: () => {
+        setIdeaTextFilter('');
+        resetPages();
+      },
+    });
+  }
+  departmentFilter.forEach((dep) => {
+    activeChips.push({
+      key: `dept-${dep}`,
+      label: `Đơn vị: ${dep}`,
+      onDelete: () => {
+        setDepartmentFilter((prev) => prev.filter((d) => d !== dep));
+        resetPages();
+      },
+    });
+  });
+  statusFilter.forEach((st) => {
+    activeChips.push({
+      key: `st-${st}`,
+      label: `Trạng thái: ${IdeaStatusLabels[st]}`,
+      onDelete: () => {
+        setStatusFilter((prev) => prev.filter((s) => s !== st));
+        resetPages();
+      },
+    });
+  });
+  rewardStatusesFilter.forEach((rs) => {
+    activeChips.push({
+      key: `rs-${rs}`,
+      label: RewardStatusLabels[rs],
+      onDelete: () => {
+        setRewardStatusesFilter((prev) => prev.filter((r) => r !== rs));
+        resetPages();
+      },
+    });
+  });
+  if (rewardCalculationMethodFilter) {
+    activeChips.push({
+      key: 'method',
+      label: `Cách tính: ${RewardCalculationMethodLabels[rewardCalculationMethodFilter]}`,
+      onDelete: () => {
+        setRewardCalculationMethodFilter('');
+        resetPages();
+      },
+    });
+  }
+  implementationDepartmentFilter.forEach((dep) => {
+    activeChips.push({
+      key: `impl-dept-${dep}`,
+      label: `ĐV triển khai: ${dep}`,
+      onDelete: () => {
+        setImplementationDepartmentFilter((prev) => prev.filter((d) => d !== dep));
+        resetPages();
+      },
+    });
+  });
+  if (implementationStatusFilter) {
+    activeChips.push({
+      key: 'impl-status',
+      label: `Triển khai: ${implementationStatusFilter}`,
+      onDelete: () => {
+        setImplementationStatusFilter('');
+        resetPages();
+      },
+    });
+  }
+  if (submissionDateFromFilter || submissionDateToFilter) {
+    activeChips.push({
+      key: 'sub-date',
+      label: `Ngày nộp: ${submissionDateFromFilter || '...'} → ${submissionDateToFilter || '...'}`,
+      onDelete: () => {
+        setSubmissionDateFromFilter('');
+        setSubmissionDateToFilter('');
+        resetPages();
+      },
+    });
+  }
+  if (rewardApprovalDateFromFilter || rewardApprovalDateToFilter) {
+    activeChips.push({
+      key: 'reward-date',
+      label: `Duyệt thưởng: ${rewardApprovalDateFromFilter || '...'} → ${rewardApprovalDateToFilter || '...'}`,
+      onDelete: () => {
+        setRewardApprovalDateFromFilter('');
+        setRewardApprovalDateToFilter('');
+        resetPages();
+      },
+    });
+  }
 
   return (
     <Box sx={{ width: '100%' }}>
-      {/* Page Header */}
-      <Box sx={{ mb: 3 }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2 }}>
-          <Box>
-            <Typography
-              variant={isMobile ? "h4" : "h3"}
-              component="h1"
-              sx={{
-                fontWeight: 800,
-                color: '#0F172A',
-                letterSpacing: '-0.01em',
-                mb: 0.5,
-              }}
-            >
-              Quản lý Ý tưởng
-            </Typography>
-            <Typography variant="body2" sx={{ color: '#64748b' }}>
-              {filteredIdeas.length} ý tưởng {filteredIdeas.length !== ideas.length ? `(lọc từ ${ideas.length})` : 'tổng cộng'}
-            </Typography>
+      {/* ==========================================
+          1. Compact Single-Row Page Header
+          ========================================== */}
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 1,
+          minHeight: 36,
+          mb: 1.5,
+        }}
+      >
+        {/* Left Cluster: Heading + Sibling Count Pill */}
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1,
+            pl: { xs: '44px', md: 0 },
+            minWidth: 0,
+          }}
+        >
+          <Typography
+            component="h1"
+            sx={{
+              fontSize: { xs: '1.125rem', md: '1.375rem' },
+              fontWeight: 700,
+              color: '#0F172A',
+              letterSpacing: '-0.02em',
+              lineHeight: 1.2,
+            }}
+          >
+            Quản lý Ý tưởng
+          </Typography>
+          <Box
+            component="span"
+            sx={{
+              display: { xs: 'none', sm: 'inline-flex' },
+              alignItems: 'center',
+              backgroundColor: '#E2E8F0',
+              color: '#334155',
+              fontSize: '0.75rem',
+              fontWeight: 600,
+              px: 1,
+              py: 0.25,
+              borderRadius: '999px',
+              fontVariantNumeric: 'tabular-nums',
+              lineHeight: 1.35,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {filteredIdeas.length === ideas.length
+              ? `${ideas.length} ý tưởng`
+              : `${filteredIdeas.length} / ${ideas.length}`}
           </Box>
-          {isMobile && (
+        </Box>
+
+        {/* Right Cluster: Quiet Enterprise Toolbar */}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+          {!isViewOnly ? (
+            !isMobile ? (
+              <>
+                <Button
+                  component="a"
+                  href={REWARD_FORM_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  size="small"
+                  endIcon={
+                    <OpenInNewIcon
+                      aria-hidden="true"
+                      sx={{ fontSize: '14px !important', color: '#64748B' }}
+                    />
+                  }
+                  sx={ghostLinkBtnSx}
+                >
+                  Tính thưởng
+                </Button>
+                <Button
+                  component="a"
+                  href={REWARD_SHEET_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  size="small"
+                  endIcon={
+                    <OpenInNewIcon
+                      aria-hidden="true"
+                      sx={{ fontSize: '14px !important', color: '#64748B' }}
+                    />
+                  }
+                  sx={ghostLinkBtnSx}
+                >
+                  Kết quả
+                </Button>
+
+                <Divider
+                  orientation="vertical"
+                  flexItem
+                  sx={{ height: 18, alignSelf: 'center', mx: 0.25 }}
+                />
+
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={
+                    <UploadIcon
+                      aria-hidden="true"
+                      sx={{ fontSize: '16px !important', color: '#64748B' }}
+                    />
+                  }
+                  onClick={() => setIsImportDialogOpen(true)}
+                  sx={secondaryToolbarBtnSx}
+                >
+                  Import
+                </Button>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={
+                    <FileDownloadIcon
+                      aria-hidden="true"
+                      sx={{ fontSize: '16px !important', color: '#64748B' }}
+                    />
+                  }
+                  onClick={handleExportExcel}
+                  sx={secondaryToolbarBtnSx}
+                >
+                  Xuất Excel
+                </Button>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={
+                    <FileDownloadIcon
+                      aria-hidden="true"
+                      sx={{ fontSize: '16px !important', color: '#64748B' }}
+                    />
+                  }
+                  onClick={() => setIsExportDialogOpen(true)}
+                  sx={secondaryToolbarBtnSx}
+                >
+                  Export Báo Cáo
+                </Button>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={
+                    <EmojiEventsIcon
+                      aria-hidden="true"
+                      sx={{ fontSize: '16px !important', color: '#D97706' }}
+                    />
+                  }
+                  onClick={() => setIsRaceConfigOpen(true)}
+                  sx={secondaryToolbarBtnSx}
+                >
+                  Cấu hình Đường đua
+                </Button>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  size="small"
+                  startIcon={
+                    <AddIcon aria-hidden="true" sx={{ fontSize: '17px !important' }} />
+                  }
+                  onClick={handleAdd}
+                  sx={{
+                    height: 34,
+                    px: 1.75,
+                    fontSize: '0.8125rem',
+                    fontWeight: 600,
+                    backgroundColor: '#1D4ED8',
+                    whiteSpace: 'nowrap',
+                    '&:hover': { backgroundColor: '#1E40AF' },
+                  }}
+                >
+                  Thêm ý tưởng
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="contained"
+                color="primary"
+                size="small"
+                startIcon={<AddIcon aria-hidden="true" sx={{ fontSize: '16px !important' }} />}
+                onClick={handleAdd}
+                sx={{
+                  height: 32,
+                  px: 1.25,
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  backgroundColor: '#1D4ED8',
+                  whiteSpace: 'nowrap',
+                  '&:hover': { backgroundColor: '#1E40AF' },
+                }}
+              >
+                Thêm ý tưởng
+              </Button>
+            )
+          ) : (
             <Button
               variant="outlined"
               size="small"
-              onClick={() => setFiltersExpanded(!filtersExpanded)}
-              startIcon={filtersExpanded ? <ExpandLessIcon /> : <FilterListIcon />}
-              sx={{ borderRadius: '10px', fontWeight: 600 }}
+              startIcon={
+                <FileDownloadIcon
+                  aria-hidden="true"
+                  sx={{ fontSize: '16px !important', color: '#64748B' }}
+                />
+              }
+              onClick={handleExportExcelViewOnly}
+              sx={{
+                ...secondaryToolbarBtnSx,
+                height: isMobile ? 32 : 34,
+              }}
             >
-              {filtersExpanded ? 'Ẩn lọc' : 'Bộ lọc'}
+              Xuất Excel
             </Button>
           )}
         </Box>
       </Box>
 
-      <Card elevation={0} sx={{ mb: 3, borderRadius: '16px', border: '1px solid #e2e8f0' }}>
-        <CardContent sx={{ p: { xs: 2, md: 3 } }}>
-          <Divider sx={{ mb: 2, display: 'none' }} />
-          <Grid container spacing={3} alignItems="flex-start">
-            <Grid item xs={12} md={12}>
-              <Box sx={{ display: 'flex', flexDirection: 'column', rowGap: 2 }}>
-                {/* Mobile Filter Toggle - Always show filter section but collapsible */}
-                <Collapse in={!isMobile || filtersExpanded}>
-                  {/* Hàng 1 */}
-                  <Box sx={{ display: 'flex', columnGap: 2, rowGap: 1.5, flexWrap: 'wrap' }}>
-                  <TextField
-                    label="Mã ý tưởng"
-                    size="small"
-                    value={ideaCodeFilter}
-                    onChange={handleIdeaCodeFilter}
-                    sx={{ minWidth: 200, flex: '1 1 200px' }}
-                  />
-                  <TextField
-                    label="Họ và tên"
-                    size="small"
-                    value={fullNameFilter}
-                    onChange={handleFullNameFilter}
-                    sx={{ minWidth: 200, flex: '1 1 200px' }}
-                  />
-                  <TextField
-                    label="Ý tưởng"
-                    size="small"
-                    value={ideaTextFilter}
-                    onChange={handleIdeaTextFilter}
-                    sx={{ minWidth: 200, flex: '1 1 200px' }}
-                  />
+      {/* ==========================================
+          2. Interactive Kaizen Pipeline Strip
+          ========================================== */}
+      <Paper
+        elevation={0}
+        sx={{
+          mb: 1.5,
+          borderRadius: '10px',
+          border: '1px solid #E2E8F0',
+          backgroundColor: '#FFFFFF',
+          p: 0.75,
+        }}
+      >
+        {isMobile ? (
+          /* Mobile: 42px horizontal pill strip */
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              overflowX: 'auto',
+              gap: 0.75,
+              minHeight: 34,
+              scrollbarWidth: 'none',
+              '&::-webkit-scrollbar': { display: 'none' },
+            }}
+          >
+            {pipelineItems.map((item) => {
+              const active = isPipelineItemActive(item.statuses);
+              return (
+                <Box
+                  key={item.id}
+                  component="button"
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handlePipelineClick(item.statuses)}
+                  sx={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 0.625,
+                    height: 32,
+                    px: 1.25,
+                    borderRadius: '999px',
+                    flexShrink: 0,
+                    whiteSpace: 'nowrap',
+                    fontFamily: 'inherit',
+                    fontSize: '0.75rem',
+                    fontWeight: active ? 600 : 500,
+                    color: active ? '#1E40AF' : '#334155',
+                    backgroundColor: active ? '#EFF6FF' : '#F8FAFC',
+                    border: active ? '1px solid #93C5FD' : '1px solid #E2E8F0',
+                    cursor: 'pointer',
+                    transition: 'background-color 120ms ease, border-color 120ms ease',
+                  }}
+                >
+                  {item.dot && (
+                    <Box
+                      component="span"
+                      sx={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        backgroundColor: item.dot,
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
+                  <span>{item.label}</span>
+                  <Box
+                    component="span"
+                    sx={{
+                      color: active ? '#1D4ED8' : '#64748B',
+                      fontWeight: 700,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    ({item.count})
+                  </Box>
                 </Box>
-
-                {/* Hàng 1.5 - Date Filters */}
-                <Box sx={{ display: 'flex', columnGap: 2, rowGap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <Typography variant="body2" sx={{ fontWeight: 'bold', color: '#666', minWidth: 'fit-content' }}>
-                    Lọc theo thời gian nộp:
-                  </Typography>
-                  <TextField
-                    label="Từ ngày"
-                    type="date"
-                    size="small"
-                    value={submissionDateFromFilter}
-                    onChange={handleSubmissionDateFromFilter}
-                    InputLabelProps={{
-                      shrink: true,
+              );
+            })}
+            {!isViewOnly && (
+              <Box
+                component="span"
+                sx={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  height: 32,
+                  px: 1.25,
+                  borderRadius: '999px',
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  backgroundColor: '#ECFDF5',
+                  color: '#047857',
+                  border: '1px solid #A7F3D0',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {`Làm lợi: ${totalBenefitValue > 0 ? formatCurrency(totalBenefitValue) : '0\u00A0đ'
+                  }`}
+              </Box>
+            )}
+          </Box>
+        ) : (
+          /* Desktop: 1-row interactive strip + Benefit Summary */
+          <Box sx={{ display: 'flex', alignItems: 'stretch', gap: 0.75 }}>
+            {pipelineItems.map((item, idx) => {
+              const active = isPipelineItemActive(item.statuses);
+              return (
+                <Box
+                  key={item.id}
+                  sx={{
+                    flex: '1 1 0',
+                    minWidth: 110,
+                    display: 'flex',
+                    pr: idx < pipelineItems.length - 1 ? 0.75 : 0,
+                    borderRight:
+                      idx < pipelineItems.length - 1 ? '1px solid #F1F5F9' : 'none',
+                  }}
+                >
+                  <Box
+                    component="button"
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handlePipelineClick(item.statuses)}
+                    sx={{
+                      width: '100%',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'center',
+                      alignItems: 'flex-start',
+                      px: 1.5,
+                      py: 0.75,
+                      borderRadius: '8px',
+                      fontFamily: 'inherit',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      backgroundColor: active ? '#EFF6FF' : 'transparent',
+                      border: active ? '1px solid #93C5FD' : '1px solid transparent',
+                      transition: 'background-color 120ms ease, border-color 120ms ease',
+                      '&:hover': {
+                        backgroundColor: active ? '#EFF6FF' : '#F8FAFC',
+                      },
+                      '&:focus-visible': {
+                        outline: '2px solid #2563EB',
+                        outlineOffset: '1px',
+                      },
                     }}
-                    sx={{ minWidth: 180 }}
-                  />
-                  <TextField
-                    label="Đến ngày"
-                    type="date"
-                    size="small"
-                    value={submissionDateToFilter}
-                    onChange={handleSubmissionDateToFilter}
-                    InputLabelProps={{
-                      shrink: true,
-                    }}
-                    sx={{ minWidth: 180 }}
-                  />
-                  <Typography variant="body2" sx={{ fontWeight: 'bold', color: '#666', minWidth: 'fit-content', ml: 2 }}>
-                    Lọc theo ngày duyệt khen thưởng:
-                  </Typography>
-                  <TextField
-                    label="Từ ngày"
-                    type="date"
-                    size="small"
-                    value={rewardApprovalDateFromFilter}
-                    onChange={handleRewardApprovalDateFromFilter}
-                    InputLabelProps={{
-                      shrink: true,
-                    }}
-                    sx={{ minWidth: 180 }}
-                  />
-                  <TextField
-                    label="Đến ngày"
-                    type="date"
-                    size="small"
-                    value={rewardApprovalDateToFilter}
-                    onChange={handleRewardApprovalDateToFilter}
-                    InputLabelProps={{
-                      shrink: true,
-                    }}
-                    sx={{ minWidth: 180 }}
-                  />
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.625, mb: 0.25 }}>
+                      {item.dot && (
+                        <Box
+                          component="span"
+                          sx={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: '50%',
+                            backgroundColor: item.dot,
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                      <Typography
+                        component="span"
+                        sx={{
+                          fontSize: '0.75rem',
+                          fontWeight: active ? 600 : 500,
+                          color: active ? '#1E40AF' : '#64748B',
+                          lineHeight: 1.25,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {item.label}
+                      </Typography>
+                    </Box>
+                    <Typography
+                      component="span"
+                      sx={{
+                        fontSize: '1.125rem',
+                        fontWeight: 700,
+                        color: active ? '#1E40AF' : '#0F172A',
+                        lineHeight: 1.2,
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {item.count.toLocaleString('vi-VN')}
+                    </Typography>
+                  </Box>
                 </Box>
+              );
+            })}
 
-                {/* Hàng 2 */}
-                <Box sx={{ display: 'flex', columnGap: 2, rowGap: 1.5, flexWrap: 'wrap' }}>
+            {!isViewOnly && (
+              <Box
+                sx={{
+                  minWidth: 210,
+                  flex: '1.35 1 210px',
+                  borderLeft: '1px solid #E2E8F0',
+                  px: 1.75,
+                  py: 0.75,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'center',
+                }}
+              >
+                <Typography
+                  sx={{
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    color: '#64748B',
+                    lineHeight: 1.25,
+                    mb: 0.25,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Tổng giá trị làm lợi
+                </Typography>
+                <Typography
+                  sx={{
+                    fontSize: '1.0625rem',
+                    fontWeight: 700,
+                    color: '#047857',
+                    lineHeight: 1.2,
+                    fontVariantNumeric: 'tabular-nums',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {`${totalBenefitValue.toLocaleString('vi-VN')}\u00A0đ`}
+                </Typography>
+              </Box>
+            )}
+          </Box>
+        )}
+      </Paper>
+
+      {error && (
+        <Alert severity="error" onClose={() => setError('')} sx={{ mb: 1.5 }}>
+          {error}
+        </Alert>
+      )}
+
+      {/* ==========================================
+          3. Unified Workspace Card
+          ========================================== */}
+      <Paper
+        elevation={0}
+        sx={{
+          width: '100%',
+          borderRadius: '12px',
+          border: '1px solid #E2E8F0',
+          backgroundColor: '#FFFFFF',
+          overflow: 'hidden',
+          position: 'relative',
+          '& .MuiDataGrid-root': {
+            border: 'none',
+          },
+          '& .MuiDataGrid-cell, & .MuiDataGrid-cell--withRenderer': {
+            borderColor: '#F1F5F9',
+            whiteSpace: 'normal',
+            lineHeight: 1.45,
+            padding: '10px 8px',
+            display: 'flex',
+            flexDirection: 'row',
+            alignItems: 'flex-start',
+            justifyContent: 'flex-start',
+            wordBreak: 'break-word',
+          },
+          '& .MuiDataGrid-cell--textRight, & .MuiDataGrid-cell--withRenderer.MuiDataGrid-cell--textRight': {
+            justifyContent: 'flex-end',
+            textAlign: 'right',
+          },
+          '& .MuiDataGrid-cell--textCenter, & .MuiDataGrid-cell--withRenderer.MuiDataGrid-cell--textCenter': {
+            justifyContent: 'center',
+            textAlign: 'center',
+          },
+          '& .MuiDataGrid-cell:focus, & .MuiDataGrid-columnHeader:focus': {
+            outline: 'none',
+          },
+          '& .MuiDataGrid-cell:focus-visible, & .MuiDataGrid-columnHeader:focus-visible': {
+            outline: '2px solid rgba(29, 78, 216, 0.35)',
+            outlineOffset: '-2px',
+          },
+          '& .MuiDataGrid-columnHeaders': {
+            backgroundColor: '#F8FAFC',
+            borderBottom: '1px solid #E2E8F0',
+            minHeight: '38px !important',
+            maxHeight: '38px !important',
+          },
+          '& .MuiDataGrid-columnHeader': {
+            backgroundColor: '#F8FAFC',
+            padding: '0 8px',
+          },
+          '& .MuiDataGrid-columnHeaderTitle': {
+            fontSize: '0.78125rem',
+            fontWeight: 600,
+            color: '#475569',
+            whiteSpace: 'nowrap',
+          },
+          '& .MuiDataGrid-row': {
+            alignItems: 'stretch',
+            cursor: 'pointer',
+          },
+          '& .MuiDataGrid-row:hover': {
+            backgroundColor: '#F8FAFC',
+          },
+          '& .MuiDataGrid-row.vico-row-selected': {
+            backgroundColor: '#EFF6FF',
+            '&:hover': {
+              backgroundColor: '#DBEAFE',
+            },
+          },
+          ...(showFullWidthTable && {
+            '& .MuiDataGrid-columnHeader[data-field="actions"]': {
+              position: 'sticky',
+              right: 0,
+              zIndex: 4,
+              backgroundColor: '#F8FAFC',
+              borderLeft: '1px solid #E2E8F0',
+            },
+            '& .MuiDataGrid-cell[data-field="actions"]': {
+              position: 'sticky',
+              right: 0,
+              zIndex: 3,
+              backgroundColor: '#FFFFFF',
+              borderLeft: '1px solid #E2E8F0',
+            },
+            '& .MuiDataGrid-row:hover .MuiDataGrid-cell[data-field="actions"]': {
+              backgroundColor: '#F8FAFC',
+            },
+            '& .MuiDataGrid-row.vico-row-selected .MuiDataGrid-cell[data-field="actions"]': {
+              backgroundColor: '#EFF6FF',
+            },
+          }),
+        }}
+      >
+        {/* Row 3.1: Search & Filter Bar */}
+        <Box
+          sx={{
+            px: { xs: 1.5, sm: 2 },
+            py: 1,
+            borderBottom: '1px solid #E2E8F0',
+            backgroundColor: '#FFFFFF',
+          }}
+        >
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+            <TextField
+              placeholder="Mã ý tưởng"
+              size="small"
+              value={ideaCodeFilter}
+              onChange={handleIdeaCodeFilter}
+              inputProps={{ 'aria-label': 'Mã ý tưởng' }}
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchIcon aria-hidden="true" sx={{ fontSize: 16, color: '#94A3B8' }} />
+                  </InputAdornment>
+                ),
+                endAdornment: ideaCodeFilter ? (
+                  <InputAdornment position="end">
+                    <IconButton
+                      size="small"
+                      aria-label="Xóa mã ý tưởng"
+                      onClick={() => {
+                        setIdeaCodeFilter('');
+                        resetPages();
+                      }}
+                      sx={{ p: 0.25, color: '#64748B', '&:hover': { color: '#0F172A' } }}
+                    >
+                      <CloseIcon sx={{ fontSize: 14 }} />
+                    </IconButton>
+                  </InputAdornment>
+                ) : undefined,
+              }}
+              sx={{
+                ...compactInputSx,
+                width: isMobile ? 'auto' : 155,
+                flex: isMobile ? '1 1 120px' : '0 0 155px',
+              }}
+            />
+
+            {!isMobile && (
+              <>
+                <TextField
+                  placeholder="Họ và tên"
+                  size="small"
+                  value={fullNameFilter}
+                  onChange={handleFullNameFilter}
+                  inputProps={{ 'aria-label': 'Họ và tên' }}
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchIcon aria-hidden="true" sx={{ fontSize: 16, color: '#94A3B8' }} />
+                      </InputAdornment>
+                    ),
+                    endAdornment: fullNameFilter ? (
+                      <InputAdornment position="end">
+                        <IconButton
+                          size="small"
+                          aria-label="Xóa họ và tên"
+                          onClick={() => {
+                            setFullNameFilter('');
+                            resetPages();
+                          }}
+                          sx={{ p: 0.25, color: '#64748B', '&:hover': { color: '#0F172A' } }}
+                        >
+                          <CloseIcon sx={{ fontSize: 14 }} />
+                        </IconButton>
+                      </InputAdornment>
+                    ) : undefined,
+                  }}
+                  sx={{ ...compactInputSx, width: 175, flex: '0 0 175px' }}
+                />
+                <TextField
+                  placeholder="Nội dung ý tưởng"
+                  size="small"
+                  value={ideaTextFilter}
+                  onChange={handleIdeaTextFilter}
+                  inputProps={{ 'aria-label': 'Nội dung ý tưởng' }}
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchIcon aria-hidden="true" sx={{ fontSize: 16, color: '#94A3B8' }} />
+                      </InputAdornment>
+                    ),
+                    endAdornment: ideaTextFilter ? (
+                      <InputAdornment position="end">
+                        <IconButton
+                          size="small"
+                          aria-label="Xóa nội dung tìm kiếm"
+                          onClick={() => {
+                            setIdeaTextFilter('');
+                            resetPages();
+                          }}
+                          sx={{ p: 0.25, color: '#64748B', '&:hover': { color: '#0F172A' } }}
+                        >
+                          <CloseIcon sx={{ fontSize: 14 }} />
+                        </IconButton>
+                      </InputAdornment>
+                    ) : undefined,
+                  }}
+                  sx={{ ...compactInputSx, flex: '1 1 200px', minWidth: 200 }}
+                />
+              </>
+            )}
+
+            <Button
+              variant="outlined"
+              size="small"
+              aria-expanded={filtersExpanded}
+              onClick={() => setFiltersExpanded(!filtersExpanded)}
+              startIcon={<FilterListIcon aria-hidden="true" sx={{ fontSize: 16 }} />}
+              endIcon={
+                filtersExpanded ? (
+                  <ExpandLessIcon aria-hidden="true" sx={{ fontSize: 16 }} />
+                ) : (
+                  <ExpandMoreIcon aria-hidden="true" sx={{ fontSize: 16 }} />
+                )
+              }
+              sx={{
+                height: 34,
+                px: 1.25,
+                fontSize: '0.8125rem',
+                fontWeight: 500,
+                color: filtersExpanded || activeFilterCount > 0 ? '#1E40AF' : '#334155',
+                borderColor: filtersExpanded || activeFilterCount > 0 ? '#93C5FD' : '#CBD5E1',
+                backgroundColor: filtersExpanded || activeFilterCount > 0 ? '#EFF6FF' : '#FFFFFF',
+                whiteSpace: 'nowrap',
+                fontVariantNumeric: 'tabular-nums',
+                '&:hover': {
+                  borderColor: '#94A3B8',
+                  backgroundColor: '#F8FAFC',
+                },
+              }}
+            >
+              {activeFilterCount > 0 ? `Bộ lọc (${activeFilterCount})` : 'Bộ lọc'}
+            </Button>
+
+            {isMobile && !isViewOnly && (
+              <>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={<MoreHorizIcon aria-hidden="true" sx={{ fontSize: 16 }} />}
+                  onClick={openToolsMenu}
+                  aria-haspopup="menu"
+                  aria-expanded={isToolsMenuOpen ? 'true' : undefined}
+                  sx={{
+                    height: 34,
+                    px: 1,
+                    fontSize: '0.8125rem',
+                    color: '#334155',
+                    borderColor: '#CBD5E1',
+                    backgroundColor: '#FFFFFF',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Tiện ích
+                </Button>
+                <Menu
+                  anchorEl={toolsMenuAnchor}
+                  open={isToolsMenuOpen}
+                  onClose={closeToolsMenu}
+                  PaperProps={{ sx: { minWidth: 210, mt: 0.5 } }}
+                >
+                  <MenuItem
+                    onClick={() => {
+                      closeToolsMenu();
+                      handleExportExcel();
+                    }}
+                    sx={{ gap: 1.25, fontSize: '0.875rem' }}
+                  >
+                    <FileDownloadIcon sx={{ fontSize: 18, color: '#475569' }} />
+                    Xuất Excel
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      closeToolsMenu();
+                      setIsExportDialogOpen(true);
+                    }}
+                    sx={{ gap: 1.25, fontSize: '0.875rem' }}
+                  >
+                    <FileDownloadIcon sx={{ fontSize: 18, color: '#475569' }} />
+                    Export Báo Cáo
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      closeToolsMenu();
+                      setIsImportDialogOpen(true);
+                    }}
+                    sx={{ gap: 1.25, fontSize: '0.875rem' }}
+                  >
+                    <UploadIcon sx={{ fontSize: 18, color: '#475569' }} />
+                    Import
+                  </MenuItem>
+                  <Divider sx={{ my: 0.5 }} />
+                  <MenuItem
+                    component="a"
+                    href={REWARD_FORM_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={closeToolsMenu}
+                    sx={{ gap: 1.25, fontSize: '0.875rem', justifyContent: 'space-between' }}
+                  >
+                    <span>Tính thưởng</span>
+                    <OpenInNewIcon sx={{ fontSize: 16, color: '#64748B' }} />
+                  </MenuItem>
+                  <MenuItem
+                    component="a"
+                    href={REWARD_SHEET_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={closeToolsMenu}
+                    sx={{ gap: 1.25, fontSize: '0.875rem', justifyContent: 'space-between' }}
+                  >
+                    <span>Kết quả</span>
+                    <OpenInNewIcon sx={{ fontSize: 16, color: '#64748B' }} />
+                  </MenuItem>
+                </Menu>
+              </>
+            )}
+
+            {hasAnyFilter && (
+              <Button
+                variant="text"
+                size="small"
+                onClick={handleClearAllFilters}
+                sx={{
+                  height: 34,
+                  px: 1,
+                  fontSize: '0.8125rem',
+                  color: '#64748B',
+                  whiteSpace: 'nowrap',
+                  '&:hover': {
+                    color: '#DC2626',
+                    backgroundColor: '#FEF2F2',
+                  },
+                }}
+              >
+                Xóa bộ lọc
+              </Button>
+            )}
+          </Box>
+
+          {/* Active Filter Chips Bar (when Advanced Filters collapsed) */}
+          {!filtersExpanded && activeChips.length > 0 && (
+            <Box
+              sx={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: 0.75,
+                mt: 1,
+                pt: 0.75,
+                borderTop: '1px dashed #E2E8F0',
+              }}
+            >
+              {activeChips.map((chip) => (
+                <Chip
+                  key={chip.key}
+                  label={chip.label}
+                  size="small"
+                  onDelete={chip.onDelete}
+                  sx={{
+                    height: 24,
+                    fontSize: '0.75rem',
+                    backgroundColor: '#EFF6FF',
+                    color: '#1E40AF',
+                    border: '1px solid #BFDBFE',
+                    '& .MuiChip-deleteIcon': {
+                      fontSize: 15,
+                      color: '#60A5FA',
+                      '&:hover': { color: '#1D4ED8' },
+                    },
+                  }}
+                />
+              ))}
+            </Box>
+          )}
+
+          {/* Collapsible Advanced Filters with Static Labels */}
+          <Collapse in={filtersExpanded}>
+            <Box
+              sx={{
+                mt: 1.25,
+                pt: 1.25,
+                borderTop: '1px solid #E2E8F0',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 1.5,
+              }}
+            >
+              {isMobile && (
+                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr', gap: 1 }}>
+                  <Box>
+                    <Typography component="label" sx={staticFilterLabelSx}>
+                      Họ và tên người đề xuất
+                    </Typography>
+                    <TextField
+                      fullWidth
+                      placeholder="Họ và tên"
+                      size="small"
+                      value={fullNameFilter}
+                      onChange={handleFullNameFilter}
+                      inputProps={{ 'aria-label': 'Họ và tên' }}
+                      sx={compactInputSx}
+                    />
+                  </Box>
+                  <Box>
+                    <Typography component="label" sx={staticFilterLabelSx}>
+                      Nội dung ý tưởng
+                    </Typography>
+                    <TextField
+                      fullWidth
+                      placeholder="Nội dung ý tưởng"
+                      size="small"
+                      value={ideaTextFilter}
+                      onChange={handleIdeaTextFilter}
+                      inputProps={{ 'aria-label': 'Nội dung ý tưởng' }}
+                      sx={compactInputSx}
+                    />
+                  </Box>
+                </Box>
+              )}
+
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: {
+                    xs: '1fr',
+                    sm: 'repeat(2, 1fr)',
+                    md: 'repeat(3, 1fr)',
+                    lg: 'repeat(6, 1fr)',
+                  },
+                  gap: 1.25,
+                }}
+              >
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography component="label" sx={staticFilterLabelSx}>
+                    Đơn vị đề xuất
+                  </Typography>
                   <Select
+                    fullWidth
                     multiple
                     displayEmpty
+                    inputProps={{ 'aria-label': 'Đơn vị đề xuất' }}
                     value={departmentFilter}
                     onChange={handleDepartmentFilterChange}
                     renderValue={(selected) => {
                       if ((selected as string[]).length === 0) {
-                        return 'Lọc đơn vị';
+                        return <span style={{ color: '#64748B' }}>Tất cả đơn vị</span>;
                       }
                       return (selected as string[]).join(', ');
                     }}
                     size="small"
-                    sx={{ minWidth: 200, maxWidth: 280, flexShrink: 1 }}
+                    sx={{ height: 34, fontSize: '0.8125rem' }}
                   >
-                    {uniqueDepartments.map(dep => (
+                    {uniqueDepartments.map((dep) => (
                       <MenuItem key={dep} value={dep}>
-                        <Checkbox checked={departmentFilter.indexOf(dep) > -1} />
+                        <Checkbox size="small" checked={departmentFilter.indexOf(dep) > -1} />
                         <ListItemText primary={dep} />
                       </MenuItem>
                     ))}
                   </Select>
+                </Box>
+
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography component="label" sx={staticFilterLabelSx}>
+                    Trạng thái
+                  </Typography>
                   <Select
+                    fullWidth
                     multiple
                     displayEmpty
+                    inputProps={{ 'aria-label': 'Lọc trạng thái ý tưởng' }}
                     value={statusFilter}
                     onChange={handleStatusFilterChange}
                     renderValue={(selected) => {
                       if ((selected as IdeaStatus[]).length === 0) {
-                        return 'Lọc trạng thái';
+                        return <span style={{ color: '#64748B' }}>Tất cả trạng thái</span>;
                       }
-                      return (selected as IdeaStatus[]).map(s => IdeaStatusLabels[s]).join(', ');
+                      return (selected as IdeaStatus[])
+                        .map((s) => IdeaStatusLabels[s])
+                        .join(', ');
                     }}
                     size="small"
-                    sx={{ minWidth: 200, maxWidth: 280, flexShrink: 1 }}
+                    sx={{ height: 34, fontSize: '0.8125rem' }}
                   >
-                    {Object.values(IdeaStatus).map(status => (
+                    {Object.values(IdeaStatus).map((status) => (
                       <MenuItem key={status} value={status}>
-                        <Checkbox checked={statusFilter.indexOf(status) > -1} />
+                        <Checkbox size="small" checked={statusFilter.indexOf(status) > -1} />
                         <ListItemText primary={IdeaStatusLabels[status]} />
                       </MenuItem>
                     ))}
                   </Select>
+                </Box>
 
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography component="label" sx={staticFilterLabelSx}>
+                    Tình trạng khen thưởng
+                  </Typography>
                   <Select
+                    fullWidth
                     multiple
                     displayEmpty
+                    inputProps={{ 'aria-label': 'Tình trạng khen thưởng' }}
                     value={rewardStatusesFilter}
                     onChange={handleRewardStatusesFilterChange}
                     renderValue={(selected) => {
                       if ((selected as RewardStatus[]).length === 0) {
-                        return 'Lọc tình trạng khen thưởng';
+                        return <span style={{ color: '#64748B' }}>Tất cả</span>;
                       }
-                      return (selected as RewardStatus[]).map(s => RewardStatusLabels[s]).join(', ');
+                      return (selected as RewardStatus[])
+                        .map((s) => RewardStatusLabels[s])
+                        .join(', ');
                     }}
                     size="small"
-                    sx={{ minWidth: 240, maxWidth: 340, flexShrink: 1 }}
+                    sx={{ height: 34, fontSize: '0.8125rem' }}
                   >
-                    {Object.values(RewardStatus).map(status => (
+                    {Object.values(RewardStatus).map((status) => (
                       <MenuItem key={status} value={status}>
-                        <Checkbox checked={rewardStatusesFilter.indexOf(status) > -1} />
+                        <Checkbox
+                          size="small"
+                          checked={rewardStatusesFilter.indexOf(status) > -1}
+                        />
                         <ListItemText primary={RewardStatusLabels[status]} />
                       </MenuItem>
                     ))}
                   </Select>
+                </Box>
 
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography component="label" sx={staticFilterLabelSx}>
+                    Cách tính thưởng
+                  </Typography>
                   <Select
+                    fullWidth
                     displayEmpty
+                    inputProps={{ 'aria-label': 'Cách tính thưởng' }}
                     value={rewardCalculationMethodFilter}
                     onChange={handleRewardCalculationMethodFilterChange}
                     renderValue={(selected) => {
                       if (!selected) {
-                        return 'Lọc phương thức tính thưởng';
+                        return <span style={{ color: '#64748B' }}>Tất cả</span>;
                       }
                       return RewardCalculationMethodLabels[selected as RewardCalculationMethod];
                     }}
                     size="small"
-                    sx={{ minWidth: 240, maxWidth: 340, flexShrink: 1 }}
+                    sx={{ height: 34, fontSize: '0.8125rem' }}
                   >
-                    <MenuItem value="">
-                      <em>Tất cả</em>
+                    <MenuItem value="" sx={{ color: '#64748B' }}>
+                      Tất cả
                     </MenuItem>
                     {Object.values(RewardCalculationMethod).map((method) => (
                       <MenuItem key={method} value={method}>
@@ -2551,441 +4291,151 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                       </MenuItem>
                     ))}
                   </Select>
+                </Box>
 
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography component="label" sx={staticFilterLabelSx}>
+                    Đơn vị triển khai
+                  </Typography>
                   <Select
+                    fullWidth
                     multiple
                     displayEmpty
+                    inputProps={{ 'aria-label': 'Đơn vị triển khai' }}
                     value={implementationDepartmentFilter}
                     onChange={handleImplementationDepartmentFilterChange}
                     renderValue={(selected) => {
                       if ((selected as string[]).length === 0) {
-                        return 'Lọc phòng ban triển khai';
+                        return <span style={{ color: '#64748B' }}>Tất cả</span>;
                       }
                       return (selected as string[]).join(', ');
                     }}
                     size="small"
-                    sx={{ minWidth: 240, maxWidth: 340, flexShrink: 1 }}
+                    sx={{ height: 34, fontSize: '0.8125rem' }}
                   >
-                    {uniqueImplementationDepartments.map(dep => (
+                    {uniqueImplementationDepartments.map((dep) => (
                       <MenuItem key={dep} value={dep}>
-                        <Checkbox checked={implementationDepartmentFilter.indexOf(dep) > -1} />
+                        <Checkbox
+                          size="small"
+                          checked={implementationDepartmentFilter.indexOf(dep) > -1}
+                        />
                         <ListItemText primary={dep} />
                       </MenuItem>
                     ))}
                   </Select>
-                  <Button
-                    variant="outlined"
-                    color="secondary"
-                    onClick={handleClearAllFilters}
-                    sx={{
-                      py: 1.0,
-                      px: 2.0,
-                      fontSize: '0.9rem',
-                      fontWeight: 'bold',
-                      textTransform: 'none',
-                      whiteSpace: 'nowrap',
-                      minWidth: 'max-content',
-                      borderColor: '#f44336',
-                      color: '#f44336',
-                      '&:hover': {
-                        borderColor: '#d32f2f',
-                        backgroundColor: '#ffebee'
-                      }
-                    }}
-                  >
-                    Xóa bộ lọc
-                  </Button>
                 </Box>
-                </Collapse>
 
-                {/* Hàng 3 */}
-                <Box sx={{ display: 'flex', gap: 2, justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  {/* Box chứa 2 nút bên trái - chỉ hiển thị khi không phải chế độ chỉ xem */}
-                  {!isViewOnly && (
-                    <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
-                      {/* Nút Tính thưởng - link tới Google Form */}
-                      <Button
-                        variant="contained"
-                        color="warning"
-                        href="https://docs.google.com/forms/d/e/1FAIpQLScTqJZj1hTAM8WfUBgDOpeRjeowezkSnkM6PZB3l8MxmIidIw/viewform"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        sx={{
-                          py: 1.0,
-                          px: 2.0,
-                          fontSize: '0.95rem',
-                          fontWeight: 'bold',
-                          textTransform: 'none',
-                          whiteSpace: 'nowrap',
-                          minWidth: 'max-content',
-                          boxShadow: 2,
-                          '&:hover': {
-                            boxShadow: 4,
-                            transform: 'translateY(-2px)',
-                            transition: 'all 0.2s'
-                          }
-                        }}
-                      >
-                        Tính thưởng
-                      </Button>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography component="label" sx={staticFilterLabelSx}>
+                    Trạng thái triển khai
+                  </Typography>
+                  <Select
+                    fullWidth
+                    displayEmpty
+                    inputProps={{ 'aria-label': 'Trạng thái triển khai' }}
+                    value={implementationStatusFilter}
+                    onChange={handleImplementationStatusFilterChange}
+                    renderValue={(selected) => {
+                      if (!selected) {
+                        return <span style={{ color: '#64748B' }}>Tất cả</span>;
+                      }
+                      return selected;
+                    }}
+                    size="small"
+                    sx={{ height: 34, fontSize: '0.8125rem' }}
+                  >
+                    <MenuItem value="" sx={{ color: '#64748B' }}>
+                      Tất cả
+                    </MenuItem>
+                    {uniqueImplementationStatuses.map((st) => (
+                      <MenuItem key={st} value={st}>
+                        {st}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </Box>
+              </Box>
 
-                      {/* Nút Kết quả - link tới Google Sheets - màu tím */}
-                      <Button
-                        variant="contained"
-                        href="https://docs.google.com/spreadsheets/d/1rRjAAa-mq4txuOYFD3rbTDB-eMJx4wJcpop0uG0OtN8/edit?gid=1257837877#gid=1257837877"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        sx={{
-                          py: 1.0,
-                          px: 2.0,
-                          fontSize: '0.95rem',
-                          fontWeight: 'bold',
-                          textTransform: 'none',
-                          whiteSpace: 'nowrap',
-                          minWidth: 'max-content',
-                          boxShadow: 2,
-                          backgroundColor: '#9c27b0', // Màu tím
-                          color: 'white',
-                          '&:hover': {
-                            backgroundColor: '#7b1fa2', // Màu tím đậm hơn khi hover
-                            boxShadow: 4,
-                            transform: 'translateY(-2px)',
-                            transition: 'all 0.2s'
-                          }
-                        }}
-                      >
-                        Kết quả
-                      </Button>
-                    </Box>
-                  )}
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)' },
+                  gap: 1.5,
+                }}
+              >
+                <Box>
+                  <Typography component="span" sx={staticFilterLabelSx}>
+                    Ngày nộp (Từ ngày — Đến ngày)
+                  </Typography>
+                  <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <TextField
+                      type="date"
+                      size="small"
+                      value={submissionDateFromFilter}
+                      onChange={handleSubmissionDateFromFilter}
+                      inputProps={{ 'aria-label': 'Ngày nộp từ ngày' }}
+                      sx={{ ...compactInputSx, flex: '1 1 130px', maxWidth: 165 }}
+                    />
+                    <Typography variant="caption" sx={{ color: '#64748B' }}>
+                      —
+                    </Typography>
+                    <TextField
+                      type="date"
+                      size="small"
+                      value={submissionDateToFilter}
+                      onChange={handleSubmissionDateToFilter}
+                      inputProps={{ 'aria-label': 'Ngày nộp đến ngày' }}
+                      sx={{ ...compactInputSx, flex: '1 1 130px', maxWidth: 165 }}
+                    />
+                  </Box>
+                </Box>
 
-                  {/* Box chứa các nút bên phải */}
-                  <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
-                    {/* Quản lý cột chỉ dùng cho admin đầy đủ, không dùng trong chế độ chỉ xem */}
-                    {!isViewOnly && (
-                      <>
-                        <Button variant="contained" startIcon={<AddIcon />} onClick={handleAdd}
-                          sx={{ display: { xs: 'none', md: 'inline-flex' }, whiteSpace: 'nowrap' }}>
-                          Thêm ý tưởng
-                        </Button>
-                        <Button
-                          variant="outlined"
-                          color="primary"
-                          onClick={openColMenu}
-                          sx={{
-                            py: 1.0,
-                            px: 2.0,
-                            fontSize: '0.95rem',
-                            fontWeight: 'bold',
-                            textTransform: 'none',
-                            whiteSpace: 'nowrap',
-                            minWidth: 'max-content'
-                          }}
-                        >
-                          Tùy chỉnh cột
-                        </Button>
-                        <Menu anchorEl={colMenuAnchor} open={isColMenuOpen} onClose={closeColMenu} PaperProps={{ sx: { maxHeight: 500 } }}>
-                          <MenuItem onClick={handleSelectAllColumns} sx={{ borderBottom: '1px solid #e0e0e0', fontWeight: 'bold' }}>
-                            <Checkbox
-                              checked={allColumnsSelected}
-                              indeterminate={!allColumnsSelected && allColumnFields.some(field => columnVisibilityModel[field])}
-                            />
-                            <ListItemText primary="Chọn tất cả" />
-                          </MenuItem>
-                          <Divider />
-                          {allColumnFields.map((field) => (
-                            <MenuItem key={field} onClick={() => handleToggleColumn(field)}>
-                              <Checkbox checked={!!columnVisibilityModel[field]} />
-                              <ListItemText
-                                primary={
-                                  (
-                                    {
-                                      ideaCode: 'Mã ý tưởng',
-                                      fullName: 'Họ và tên',
-                                      department: 'Đơn vị',
-                                      idea: 'Ý tưởng',
-                                      solution: 'Thực trạng',
-                                      benefit: 'Giải pháp',
-                                      benefitOutcome: 'Lợi ích mang lại',
-                                      resourcesUsed: 'Nguồn lực sử dụng',
-                                      calculationDescription: 'Mô tả cách tính',
-                                      scalingOpportunity: 'Cơ hội nhân rộng phát triển',
-                                      beforeImage: 'Hình ảnh trước',
-                                      afterImage: 'Hình ảnh sau',
-                                      status: 'Trạng thái',
-                                      rewardStatuses: 'Tình trạng khen thưởng',
-                                      submissionDate: 'Thời gian nộp',
-                                      implementationDepartment: 'Phòng ban triển khai',
-                                      note: 'Ghi chú',
-                                      benefitValue: 'Giá trị làm lợi (VND)',
-                                      rewardAmount: 'Tiền thưởng (VND)',
-                                      rewardApprovalDate: 'Ngày duyệt khen thưởng',
-                                      rewardCalculationMethod: 'Phương thức tính thưởng',
-                                      // 4 trường mới
-                                      implementationStatus: 'Trạng thái triển khai',
-                                      expectedCompletionDate: 'Hạn dự kiến hoàn thành',
-                                      netReserveStatus: 'Trạng thái duy trì/mở rộng',
-                                      reasonNote: 'Ghi chú lý do (Dừng/Hủy)',
-                                      actions: 'Thao tác'
-                                    } as Record<string, string>
-                                  )[field]
-                                }
-                              />
-                            </MenuItem>
-                          ))}
-                        </Menu>
-                      </>
-                    )}
-                    <Button
-                      variant="contained"
-                      color="info"
-                      startIcon={<BarChartIcon />}
-                      onClick={handleGoToStatistics}
-                      sx={{
-                        py: 1.0,
-                        px: 2.0,
-                        fontSize: '0.95rem',
-                        fontWeight: 'bold',
-                        textTransform: 'none',
-                        boxShadow: 2,
-                        whiteSpace: 'nowrap',
-                        minWidth: 'max-content',
-                        '&:hover': {
-                          boxShadow: 4,
-                          transform: 'translateY(-2px)',
-                          transition: 'all 0.2s'
-                        }
-                      }}
-                    >
-                      {isViewOnly ? 'Quay lại Thống kê' : 'Dashboard Thống kê'}
-                    </Button>
-                    {isViewOnly && (
-                      <Button
-                        variant="contained"
-                        color="success"
-                        startIcon={<FileDownloadIcon />}
-                        onClick={handleExportExcelViewOnly}
-                        sx={{
-                          py: 1.0,
-                          px: 2.0,
-                          fontSize: '0.95rem',
-                          fontWeight: 'bold',
-                          textTransform: 'none',
-                          boxShadow: 2,
-                          whiteSpace: 'nowrap',
-                          minWidth: 'max-content',
-                          '&:hover': {
-                            boxShadow: 4,
-                            transform: 'translateY(-2px)',
-                            transition: 'all 0.2s'
-                          }
-                        }}
-                      >
-                        Xuất Excel
-                      </Button>
-                    )}
-                    {!isViewOnly && (
-                      <>
-                        <Button
-                          variant="contained"
-                          color="success"
-                          startIcon={<FileDownloadIcon />}
-                          onClick={handleExportExcel}
-                          sx={{
-                            py: 1.0,
-                            px: 2.0,
-                            fontSize: '0.95rem',
-                            fontWeight: 'bold',
-                            textTransform: 'none',
-                            boxShadow: 2,
-                            whiteSpace: 'nowrap',
-                            minWidth: 'max-content',
-                            '&:hover': {
-                              boxShadow: 4,
-                              transform: 'translateY(-2px)',
-                              transition: 'all 0.2s'
-                            }
-                          }}
-                        >
-                          Xuất Excel
-                        </Button>
-                        <Button
-                          variant="contained"
-                          color="primary"
-                          startIcon={<FileDownloadIcon />}
-                          onClick={() => setIsExportDialogOpen(true)}
-                          sx={{
-                            py: 1.0,
-                            px: 2.0,
-                            fontSize: '0.95rem',
-                            fontWeight: 'bold',
-                            textTransform: 'none',
-                            boxShadow: 2,
-                            whiteSpace: 'nowrap',
-                            minWidth: 'max-content',
-                            '&:hover': {
-                              boxShadow: 4,
-                              transform: 'translateY(-2px)',
-                              transition: 'all 0.2s'
-                            }
-                          }}
-                        >
-                          Export Báo Cáo
-                        </Button>
-                        <Button
-                          variant="contained"
-                          color="info"
-                          startIcon={<UploadIcon />}
-                          onClick={() => setIsImportDialogOpen(true)}
-                          sx={{
-                            py: 1.0,
-                            px: 2.0,
-                            fontSize: '0.95rem',
-                            fontWeight: 'bold',
-                            textTransform: 'none',
-                            boxShadow: 2,
-                            whiteSpace: 'nowrap',
-                            minWidth: 'max-content',
-                            '&:hover': {
-                              boxShadow: 4,
-                              transform: 'translateY(-2px)',
-                              transition: 'all 0.2s'
-                            }
-                          }}
-                        >
-                          Import
-                        </Button>
-                        <Button
-                          variant="outlined"
-                          color="error"
-                          onClick={handleLogout}
-                          sx={{
-                            py: 1.0,
-                            px: 2.0,
-                            fontSize: '0.95rem',
-                            fontWeight: 'bold',
-                            textTransform: 'none',
-                            whiteSpace: 'nowrap',
-                            minWidth: 'max-content'
-                          }}
-                        >
-                          Đăng xuất
-                        </Button>
-                      </>
-                    )}
+                <Box>
+                  <Typography component="span" sx={staticFilterLabelSx}>
+                    Ngày duyệt thưởng (Từ ngày — Đến ngày)
+                  </Typography>
+                  <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <TextField
+                      type="date"
+                      size="small"
+                      value={rewardApprovalDateFromFilter}
+                      onChange={handleRewardApprovalDateFromFilter}
+                      inputProps={{ 'aria-label': 'Ngày duyệt thưởng từ ngày' }}
+                      sx={{ ...compactInputSx, flex: '1 1 130px', maxWidth: 165 }}
+                    />
+                    <Typography variant="caption" sx={{ color: '#64748B' }}>
+                      —
+                    </Typography>
+                    <TextField
+                      type="date"
+                      size="small"
+                      value={rewardApprovalDateToFilter}
+                      onChange={handleRewardApprovalDateToFilter}
+                      inputProps={{ 'aria-label': 'Ngày duyệt thưởng đến ngày' }}
+                      sx={{ ...compactInputSx, flex: '1 1 130px', maxWidth: 165 }}
+                    />
                   </Box>
                 </Box>
               </Box>
-            </Grid>
-          </Grid>
+            </Box>
+          </Collapse>
+        </Box>
 
-        </CardContent>
-      </Card>
-
-      {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
-        </Alert>
-      )}
-
-      <Paper
-        elevation={3}
-        sx={{
-          width: '100%',
-          borderRadius: 2,
-          height: 'auto', // Ensure Paper expands
-          position: 'relative',
-          '& .MuiDataGrid-root': {
-            border: 'none',
-          },
-          '& .MuiDataGrid-cell': {
-            borderColor: 'rgba(224, 224, 224, 1)',
-            whiteSpace: 'normal',
-            lineHeight: '1.4',
-            padding: '8px',
-            display: 'block',
-            justifyContent: 'flex-start',     // căn ngang giữa
-            alignItems: 'flex-start !important',        // căn dọc giữa
-            textAlign: 'center',
-            wordBreak: 'break-word',
-          },
-
-          '& .MuiDataGrid-columnHeaders': {
-            backgroundColor: '#f5f5f5',
-            borderBottom: '2px solid #e0e0e0',
-          },
-          '& .MuiDataGrid-row': {
-            alignItems: 'center',
-          },
-          '& .MuiDataGrid-row:hover': {
-            backgroundColor: '#f5f5f5',
-          },
-          // Custom scrollbar styling
-          '& .MuiDataGrid-cell div::-webkit-scrollbar': {
-            width: '6px',
-          },
-          '& .MuiDataGrid-cell div::-webkit-scrollbar-track': {
-            background: '#f1f1f1',
-            borderRadius: '3px',
-          },
-          '& .MuiDataGrid-cell div::-webkit-scrollbar-thumb': {
-            background: '#ccc',
-            borderRadius: '3px',
-          },
-          '& .MuiDataGrid-cell div::-webkit-scrollbar-thumb:hover': {
-            background: '#999',
-          }
-        }}
-      >
-        {/* Bảng tóm tắt không cần thanh cuộn ngang; chỉ giữ cho chế độ đầy đủ. */}
-        {showFullWidthTable && (
+        {/* Row 3.2: View Presets & Column Manager Row */}
+        {(!isViewOnly || isMobile) && (
           <Box
-            ref={topScrollRef}
             sx={{
-              position: 'sticky',
-              top: 0,
-              zIndex: 10,
-              backgroundColor: 'transparent',
-              borderBottom: '1px solid #e0e0e0',
-              height: '12px',
-              overflowX: 'auto',
-              overflowY: 'hidden',
-              '&::-webkit-scrollbar': { height: '12px' },
-              '&::-webkit-scrollbar-track': { background: '#f1f1f1', borderRadius: '6px' },
-              '&::-webkit-scrollbar-thumb': { background: '#999999', borderRadius: '6px' },
-              '&::-webkit-scrollbar-thumb:hover': { background: '#777' }
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 1,
+              px: { xs: 1.5, sm: 2 },
+              py: 0.75,
+              backgroundColor: '#F8FAFC',
+              borderBottom: '1px solid #E2E8F0',
             }}
           >
-            <Box sx={{ width: '100%', minWidth: 'max-content', height: '1px', visibility: 'hidden' }} />
-          </Box>
-        )}
-
-        {/* Thông tin số lượng kết quả */}
-        <Box sx={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: { xs: 'flex-start', md: 'center' },
-          flexDirection: { xs: 'column', md: 'row' },
-          gap: 1.5,
-          mb: 2,
-          px: 2,
-          backgroundColor: '#f8fafc',
-          borderRadius: 2,
-          py: 1.5
-        }}>
-          <Typography variant="body2" color="text.secondary">
-            Hiển thị {filteredIdeas.length} / {ideas.length} ý tưởng
-            {filteredIdeas.length !== ideas.length && (
-              <span style={{ color: '#1976d2', fontWeight: 'bold' }}>
-                {' '}(đã lọc)
-              </span>
-            )}
-          </Typography>
-          {!isViewOnly && (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, maxWidth: '100%', overflowX: 'auto' }}>
-              <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                Chế độ xem
-              </Typography>
+            {!isMobile && !isViewOnly ? (
               <ToggleButtonGroup
                 exclusive
                 size="small"
@@ -2993,13 +4443,35 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                 onChange={handleTableViewPresetChange}
                 aria-label="Chế độ hiển thị bảng ý tưởng"
                 sx={{
-                  backgroundColor: '#fff',
-                  '& .MuiToggleButton-root': {
+                  backgroundColor: '#E2E8F0',
+                  p: '2px',
+                  borderRadius: '8px',
+                  '& .MuiToggleButtonGroup-grouped': {
+                    border: 'none',
+                    borderRadius: '6px !important',
+                    margin: 0,
+                    height: 26,
                     textTransform: 'none',
-                    fontWeight: 600,
-                    px: 1.5,
-                    whiteSpace: 'nowrap'
-                  }
+                    fontSize: '0.78125rem',
+                    fontWeight: 500,
+                    color: '#475569',
+                    px: 1.25,
+                    py: 0,
+                    whiteSpace: 'nowrap',
+                    '&:hover': {
+                      color: '#0F172A',
+                      backgroundColor: 'rgba(255,255,255,0.5)',
+                    },
+                    '&.Mui-selected': {
+                      backgroundColor: '#FFFFFF',
+                      color: '#0F172A',
+                      fontWeight: 600,
+                      boxShadow: '0 1px 2px rgba(15, 23, 42, 0.08)',
+                      '&:hover': {
+                        backgroundColor: '#FFFFFF',
+                      },
+                    },
+                  },
                 }}
               >
                 <ToggleButton value="overview">Tổng quan</ToggleButton>
@@ -3007,337 +4479,639 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                 <ToggleButton value="reward">Khen thưởng</ToggleButton>
                 <ToggleButton value="all">Toàn bộ</ToggleButton>
                 {tableViewPreset === 'custom' && (
-                  <ToggleButton value="custom" disabled>Tùy chỉnh</ToggleButton>
+                  <ToggleButton value="custom" disabled>
+                    Tùy chỉnh
+                  </ToggleButton>
                 )}
               </ToggleButtonGroup>
-            </Box>
-          )}
-        </Box>
+            ) : (
+              <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 500 }}>
+                Chế độ hiển thị
+              </Typography>
+            )}
 
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              {isMobile && (
+                <ToggleButtonGroup
+                  exclusive
+                  size="small"
+                  value={mobileViewMode}
+                  onChange={(_e, val) => {
+                    if (val) setMobileViewMode(val);
+                  }}
+                  aria-label="Kiểu hiển thị trên di động"
+                  sx={{
+                    backgroundColor: '#E2E8F0',
+                    p: '2px',
+                    borderRadius: '8px',
+                    '& .MuiToggleButtonGroup-grouped': {
+                      border: 'none',
+                      borderRadius: '6px !important',
+                      margin: 0,
+                      height: 26,
+                      textTransform: 'none',
+                      fontSize: '0.75rem',
+                      fontWeight: 500,
+                      color: '#475569',
+                      px: 1,
+                      py: 0,
+                      gap: 0.5,
+                      '&.Mui-selected': {
+                        backgroundColor: '#FFFFFF',
+                        color: '#0F172A',
+                        fontWeight: 600,
+                        boxShadow: '0 1px 2px rgba(15, 23, 42, 0.08)',
+                      },
+                    },
+                  }}
+                >
+                  <ToggleButton value="cards">
+                    <ViewModuleIcon sx={{ fontSize: 15 }} />
+                    Thẻ
+                  </ToggleButton>
+                  <ToggleButton value="table">
+                    <ViewListIcon sx={{ fontSize: 15 }} />
+                    Bảng
+                  </ToggleButton>
+                </ToggleButtonGroup>
+              )}
+
+              {!isViewOnly && !isMobile && (
+                <>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    startIcon={
+                      <ViewColumnIcon
+                        aria-hidden="true"
+                        sx={{ fontSize: '15px !important', color: '#64748B' }}
+                      />
+                    }
+                    onClick={openColMenu}
+                    aria-haspopup="menu"
+                    aria-expanded={isColMenuOpen ? 'true' : undefined}
+                    sx={{
+                      height: 28,
+                      px: 1.25,
+                      fontSize: '0.78125rem',
+                      fontWeight: 500,
+                      color: '#334155',
+                      borderColor: '#CBD5E1',
+                      backgroundColor: '#FFFFFF',
+                      whiteSpace: 'nowrap',
+                      '&:hover': {
+                        borderColor: '#94A3B8',
+                        backgroundColor: '#F8FAFC',
+                      },
+                    }}
+                  >
+                    Tùy chỉnh cột
+                  </Button>
+                  <Menu
+                    anchorEl={colMenuAnchor}
+                    open={isColMenuOpen}
+                    onClose={closeColMenu}
+                    PaperProps={{ sx: { maxHeight: 480 } }}
+                  >
+                    <MenuItem
+                      onClick={handleSelectAllColumns}
+                      sx={{ borderBottom: '1px solid #E2E8F0', fontWeight: 500 }}
+                    >
+                      <Checkbox
+                        size="small"
+                        checked={allColumnsSelected}
+                        indeterminate={
+                          !allColumnsSelected &&
+                          ALL_COLUMN_FIELDS.some((field) => columnVisibilityModel[field])
+                        }
+                      />
+                      <ListItemText primary="Chọn tất cả" />
+                    </MenuItem>
+                    <Divider />
+                    {ALL_COLUMN_FIELDS.map((field) => (
+                      <MenuItem key={field} onClick={() => handleToggleColumn(field)}>
+                        <Checkbox size="small" checked={Boolean(columnVisibilityModel[field])} />
+                        <ListItemText primary={COLUMN_MENU_LABELS[field]} />
+                      </MenuItem>
+                    ))}
+                  </Menu>
+                </>
+              )}
+            </Box>
+          </Box>
+        )}
+
+        {/* Top horizontal scroll sync bar (only in full/custom table mode on desktop) */}
+        {!isMobile && showFullWidthTable && (
+          <Box
+            ref={topScrollRef}
+            sx={{
+              position: 'sticky',
+              top: 0,
+              zIndex: 10,
+              backgroundColor: 'transparent',
+              borderBottom: '1px solid #E2E8F0',
+              height: '10px',
+              overflowX: 'auto',
+              overflowY: 'hidden',
+              '&::-webkit-scrollbar': { height: '8px' },
+              '&::-webkit-scrollbar-track': { background: '#F1F5F9' },
+              '&::-webkit-scrollbar-thumb': { background: '#CBD5E1', borderRadius: '4px' },
+              '&::-webkit-scrollbar-thumb:hover': { background: '#94A3B8' },
+            }}
+          >
+            <Box
+              sx={{
+                width: '100%',
+                minWidth: 'max-content',
+                height: '1px',
+                visibility: 'hidden',
+              }}
+            />
+          </Box>
+        )}
+
+        {/* Row 3.3: DataGrid (Desktop) or Compact Cards / Table (Mobile) */}
         <Box ref={dataGridRef} sx={{ width: '100%', overflow: 'auto' }}>
           {isMobile ? (
-            // Mobile View: Card Layout
-            <Box sx={{ px: 1, pb: 2 }}>
-              {/* View Mode Toggle for Mobile */}
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                <Typography variant="body2" color="text.secondary">
-                  Hiển thị {filteredIdeas.length} / {ideas.length} ý tưởng
-                  {filteredIdeas.length !== ideas.length && (
-                    <span style={{ color: '#1976d2', fontWeight: 'bold' }}> (đã lọc)</span>
-                  )}
-                </Typography>
-                <Box sx={{ display: 'flex', gap: 1 }}>
-                  <Button
-                    size="small"
-                    variant={mobileViewMode === 'cards' ? 'contained' : 'outlined'}
-                    onClick={() => setMobileViewMode('cards')}
-                    startIcon={<ViewModuleIcon />}
-                  >
-                    Cards
-                  </Button>
-                  <Button
-                    size="small"
-                    variant={mobileViewMode === 'table' ? 'contained' : 'outlined'}
-                    onClick={() => setMobileViewMode('table')}
-                    startIcon={<ViewListIcon />}
-                  >
-                    Table
-                  </Button>
-                </Box>
-              </Box>
-
+            <Box sx={{ p: 1.5 }}>
               {mobileViewMode === 'cards' ? (
-                // Card View for Mobile
-                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
                   {filteredIdeas.length === 0 ? (
-                    <Typography variant="body1" color="text.secondary" align="center" sx={{ py: 4 }}>
-                      Không có ý tưởng nào
-                    </Typography>
+                    <Box sx={{ py: 5, textAlign: 'center' }}>
+                      <Typography variant="body2" sx={{ color: '#64748B', mb: 1 }}>
+                        Không tìm thấy ý tưởng phù hợp
+                      </Typography>
+                      {hasAnyFilter && (
+                        <Button size="small" variant="outlined" onClick={handleClearAllFilters}>
+                          Xóa bộ lọc
+                        </Button>
+                      )}
+                    </Box>
                   ) : (
                     filteredIdeas
                       .slice(mobilePage * mobilePageSize, (mobilePage + 1) * mobilePageSize)
-                      .map((idea) => (
-                      <Card
-                        key={idea._id}
-                        elevation={2}
-                        sx={{
-                          borderRadius: 2,
-                          cursor: 'pointer',
-                          '&:hover': { boxShadow: 4 },
-                          transition: 'box-shadow 0.2s'
-                        }}
-                        onClick={() => {
-                          setSelectedIdeaForDetail(idea);
-                          setDetailModalOpen(true);
-                        }}
-                      >
-                        <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
-                          {/* Header: Mã ý tưởng + Status */}
-                          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1.5 }}>
-                            <Chip
-                              label={(idea as any).ideaCode || 'N/A'}
-                              size="small"
-                              sx={{ fontWeight: 'bold', backgroundColor: '#e3f2fd', color: '#1976d2' }}
-                            />
-                            <StatusCell row={idea} />
-                          </Box>
+                      .map((idea) => {
+                        const preview = parseCleanIdeaPreview(
+                          idea.idea,
+                          idea.department,
+                          idea.solution
+                        );
+                        const isSelectedCard =
+                          detailModalOpen && selectedIdeaForDetail?._id === idea._id;
 
-                          {/* Người đề xuất + Đơn vị */}
-                          <Box sx={{ mb: 1.5 }}>
-                            <Typography variant="subtitle2" sx={{ fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                              <PersonIcon fontSize="small" color="primary" />
-                              {idea.fullName || 'N/A'}
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                              <BusinessIcon fontSize="small" />
-                              {idea.department || 'N/A'}
-                            </Typography>
-                          </Box>
+                        return (
+                          <Card
+                            key={idea._id}
+                            elevation={0}
+                            tabIndex={0}
+                            role={isViewOnly ? 'button' : undefined}
+                            onClick={() => openIdeaDetails(idea, 'detail')}
+                            onKeyDown={(e) => {
+                              if (
+                                e.target === e.currentTarget &&
+                                (e.key === 'Enter' || e.key === ' ')
+                              ) {
+                                e.preventDefault();
+                                openIdeaDetails(idea, 'detail');
+                              }
+                            }}
+                            sx={{
+                              borderRadius: '10px',
+                              border: isSelectedCard
+                                ? '1px solid #93C5FD'
+                                : '1px solid #E2E8F0',
+                              backgroundColor: isSelectedCard ? '#EFF6FF' : '#FFFFFF',
+                              cursor: 'pointer',
+                              '&:hover': { borderColor: '#CBD5E1' },
+                              '&:focus-visible': {
+                                outline: '2px solid #2563EB',
+                                outlineOffset: '2px',
+                              },
+                            }}
+                          >
+                            <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
+                              {/* Top Row: Code + Status */}
+                              <Box
+                                sx={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: 1,
+                                  mb: 0.75,
+                                }}
+                              >
+                                <Box sx={ideaCodeBadgeSx}>{(idea as any).ideaCode || '—'}</Box>
+                                <StatusCell
+                                  row={idea}
+                                  isViewOnly={isViewOnly}
+                                  onStatusChange={handleStatusChange}
+                                />
+                              </Box>
 
-                          {/* Nội dung ý tưởng */}
-                          <Box sx={{ mb: 1.5 }}>
-                            <Typography variant="body2" sx={{
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              display: '-webkit-box',
-                              WebkitLineClamp: 2,
-                              WebkitBoxOrient: 'vertical',
-                              lineHeight: 1.4
-                            }}>
-                              {(idea as any).idea || 'Không có nội dung'}
-                            </Typography>
-                          </Box>
-
-                          {/* Thông tin thêm - Chỉ hiển thị Giá trị làm lợi và Tiền thưởng khi status là Hoàn thành */}
-                          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                              <CalendarTodayIcon fontSize="small" color="action" />
-                              <Typography variant="caption" color="text.secondary">
-                                {idea.submissionDate ? new Date(idea.submissionDate).toLocaleDateString('vi-VN') : 'N/A'}
+                              {/* Clean Idea Title & Excerpt */}
+                              <Typography
+                                sx={{
+                                  fontSize: '0.875rem',
+                                  fontWeight: 600,
+                                  color: '#0F172A',
+                                  lineHeight: 1.35,
+                                  display: '-webkit-box',
+                                  WebkitLineClamp: preview.excerpt ? 2 : 3,
+                                  WebkitBoxOrient: 'vertical',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  mb: preview.excerpt ? 0.375 : 0.625,
+                                }}
+                              >
+                                {preview.title}
                               </Typography>
-                            </Box>
-                            {idea.status === IdeaStatus.DONE && (
-                            <Box sx={{ display: 'flex', gap: 0.5 }}>
-                              {(idea as any).benefitValue > 0 && (
-                                <Chip
-                                  size="small"
-                                  label={`${(idea as any).benefitValue.toLocaleString('vi-VN')} đ`}
-                                  sx={{ backgroundColor: '#e8f5e9', color: '#2e7d32', fontWeight: 'bold', height: 24 }}
-                                />
-                              )}
-                              {(idea as any).rewardAmount > 0 && (
-                                <Chip
-                                  size="small"
-                                  label={`Thưởng: ${(idea as any).rewardAmount.toLocaleString('vi-VN')} đ`}
-                                  sx={{ backgroundColor: '#fff3e0', color: '#e65100', fontWeight: 'bold', height: 24 }}
-                                />
-                              )}
-                            </Box>
-                            )}
-                          </Box>
 
-                          {/* Actions - chỉ hiển thị khi không phải viewOnly */}
-                          {!isViewOnly && (
-                            <Box sx={{ display: 'flex', gap: 1, mt: 1.5, pt: 1.5, borderTop: '1px solid #eee' }}>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                color="primary"
-                                startIcon={<VisibilityIcon />}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openIdeaDetails(idea, 'detail');
-                                }}
-                              >
-                                Xem
-                              </Button>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                color="info"
-                                startIcon={<HistoryIcon />}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openIdeaDetails(idea, 'history');
-                                }}
-                              >
-                                Lịch sử
-                              </Button>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                color="secondary"
-                                startIcon={<EditIcon />}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleEdit(idea);
-                                }}
-                              >
-                                Sửa
-                              </Button>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                color="error"
-                                startIcon={<DeleteIcon />}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDelete(idea._id);
-                                }}
-                              >
-                                Xóa
-                              </Button>
-                            </Box>
-                          )}
-                        </CardContent>
-                      </Card>
-                    ))
-                  )}
+                              {preview.excerpt && (
+                                <Typography
+                                  sx={{
+                                    fontSize: '0.78125rem',
+                                    color: '#475569',
+                                    lineHeight: 1.4,
+                                    display: '-webkit-box',
+                                    WebkitLineClamp: 1,
+                                    WebkitBoxOrient: 'vertical',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    mb: 0.625,
+                                  }}
+                                >
+                                  {preview.excerpt}
+                                </Typography>
+                              )}
 
-                  {/* Mobile Pagination */}
-                  {filteredIdeas.length > 0 && (
-                    <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', mt: 2, gap: 2 }}>
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        onClick={() => setMobilePage(Math.max(0, mobilePage - 1))}
-                        disabled={mobilePage === 0}
-                      >
-                        Trước
-                      </Button>
-                      <Typography variant="body2">
-                        Trang {mobilePage + 1} / {Math.ceil(filteredIdeas.length / mobilePageSize)}
-                      </Typography>
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        onClick={() => setMobilePage(Math.min(Math.ceil(filteredIdeas.length / mobilePageSize) - 1, mobilePage + 1))}
-                        disabled={mobilePage >= Math.ceil(filteredIdeas.length / mobilePageSize) - 1}
-                      >
-                        Sau
-                      </Button>
-                    </Box>
+                              {(!isViewOnly || idea.status === IdeaStatus.DONE) &&
+                                (Number((idea as any).benefitValue) > 0 ||
+                                  Number((idea as any).rewardAmount) > 0) && (
+                                  <Typography
+                                    sx={{
+                                      fontSize: '0.75rem',
+                                      fontWeight: 600,
+                                      color: '#047857',
+                                      fontVariantNumeric: 'tabular-nums',
+                                      mb: 0.625,
+                                      lineHeight: 1.35,
+                                    }}
+                                  >
+                                    {Number((idea as any).benefitValue) > 0 &&
+                                      `Làm lợi: ${formatCurrency((idea as any).benefitValue)}`}
+                                    {Number((idea as any).benefitValue) > 0 &&
+                                      Number((idea as any).rewardAmount) > 0 &&
+                                      ' · '}
+                                    {Number((idea as any).rewardAmount) > 0 && (
+                                      <Box
+                                        component="span"
+                                        sx={{
+                                          color: '#0F172A',
+                                          fontWeight: 600,
+                                          whiteSpace: 'nowrap',
+                                        }}
+                                      >
+                                        {`Thưởng: ${formatCurrency((idea as any).rewardAmount)}`}
+                                      </Box>
+                                    )}
+                                  </Typography>
+                                )}
+
+                              {/* Single-line Metadata + Actions */}
+                              <Box
+                                sx={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: 1,
+                                  pt: 0.75,
+                                  borderTop: '1px solid #F1F5F9',
+                                }}
+                              >
+                                <Typography
+                                  sx={{
+                                    fontSize: '0.75rem',
+                                    color: '#475569',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                    minWidth: 0,
+                                    flex: 1,
+                                  }}
+                                >
+                                  <Box component="span" sx={{ fontWeight: 600, color: '#0F172A' }}>
+                                    {idea.fullName || 'Chưa rõ'}
+                                  </Box>
+                                  {' · '}
+                                  {idea.department || 'Chưa rõ'}
+                                  {' · '}
+                                  <Box
+                                    component="span"
+                                    sx={{ color: '#64748B', fontVariantNumeric: 'tabular-nums' }}
+                                  >
+                                    {idea.submissionDate
+                                      ? new Date(idea.submissionDate).toLocaleDateString('vi-VN')
+                                      : '—'}
+                                  </Box>
+                                </Typography>
+
+                                {!isViewOnly && (
+                                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, flexShrink: 0 }}>
+                                    <IconButton
+                                      size="small"
+                                      aria-label="Xem chi tiết"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openIdeaDetails(idea, 'detail');
+                                      }}
+                                      sx={{ width: 28, height: 28, p: 0, color: '#64748B' }}
+                                    >
+                                      <VisibilityOutlinedIcon sx={{ fontSize: 16 }} />
+                                    </IconButton>
+                                    <IconButton
+                                      size="small"
+                                      aria-label="Xem lịch sử chỉnh sửa"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openIdeaDetails(idea, 'history');
+                                      }}
+                                      sx={{ width: 28, height: 28, p: 0, color: '#64748B' }}
+                                    >
+                                      <HistoryIcon sx={{ fontSize: 16 }} />
+                                    </IconButton>
+                                    <IconButton
+                                      size="small"
+                                      aria-label="Sửa"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleEdit(idea);
+                                      }}
+                                      sx={{ width: 28, height: 28, p: 0, color: '#64748B' }}
+                                    >
+                                      <EditOutlinedIcon sx={{ fontSize: 16 }} />
+                                    </IconButton>
+                                    <IconButton
+                                      size="small"
+                                      aria-label="Xóa"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDelete(idea._id);
+                                      }}
+                                      sx={{
+                                        width: 28,
+                                        height: 28,
+                                        p: 0,
+                                        color: '#64748B',
+                                        '&:hover': { color: '#DC2626' },
+                                      }}
+                                    >
+                                      <DeleteOutlineIcon sx={{ fontSize: 16 }} />
+                                    </IconButton>
+                                  </Box>
+                                )}
+                              </Box>
+                            </CardContent>
+                          </Card>
+                        );
+                      })
                   )}
                 </Box>
               ) : (
-                // Table View for Mobile - use columnVisibilityModel
-                <TableContainer component={Paper} elevation={0}>
-                  <Table size="small">
+                /* Mobile Table View */
+                <TableContainer
+                  component={Paper}
+                  elevation={0}
+                  sx={{ border: '1px solid #E2E8F0', borderRadius: '8px', overflowX: 'auto' }}
+                >
+                  <Table size="small" sx={{ minWidth: 640 }}>
                     <TableHead>
-                      <TableRow sx={{ backgroundColor: '#f5f5f5' }}>
-                        {columnVisibilityModel.ideaCode && (
-                          <TableCell sx={{ fontWeight: 'bold', py: 1.5 }}>Mã</TableCell>
+                      <TableRow sx={{ backgroundColor: '#F8FAFC' }}>
+                        {showMobileCode && (
+                          <TableCell
+                            sx={{ fontWeight: 600, color: '#475569', py: 1, whiteSpace: 'nowrap' }}
+                          >
+                            Mã
+                          </TableCell>
                         )}
-                        {columnVisibilityModel.fullName && (
-                          <TableCell sx={{ fontWeight: 'bold', py: 1.5 }}>Người đề xuất</TableCell>
+                        {showMobileSubmitter && (
+                          <TableCell
+                            sx={{ fontWeight: 600, color: '#475569', py: 1, minWidth: 140 }}
+                          >
+                            Người đề xuất
+                          </TableCell>
                         )}
-                        {columnVisibilityModel.department && (
-                          <TableCell sx={{ fontWeight: 'bold', py: 1.5 }}>Đơn vị</TableCell>
+                        {showMobileDept && !showMobileSubmitter && (
+                          <TableCell
+                            sx={{ fontWeight: 600, color: '#475569', py: 1, minWidth: 120 }}
+                          >
+                            Đơn vị
+                          </TableCell>
                         )}
-                        {columnVisibilityModel.status && (
-                          <TableCell sx={{ fontWeight: 'bold', py: 1.5 }}>Trạng thái</TableCell>
+                        {showMobileIdea && (
+                          <TableCell
+                            sx={{ fontWeight: 600, color: '#475569', py: 1, minWidth: 190 }}
+                          >
+                            Ý tưởng
+                          </TableCell>
                         )}
-                        {columnVisibilityModel.implementationStatus && (
-                          <TableCell sx={{ fontWeight: 'bold', py: 1.5 }}>TT Triển khai</TableCell>
+                        {showMobileStatus && (
+                          <TableCell
+                            sx={{ fontWeight: 600, color: '#475569', py: 1, whiteSpace: 'nowrap' }}
+                          >
+                            Trạng thái
+                          </TableCell>
                         )}
-                        {columnVisibilityModel.benefitValue && (
-                          <TableCell sx={{ fontWeight: 'bold', py: 1.5 }}>Giá trị lợi</TableCell>
+                        {showMobileImpl && (
+                          <TableCell
+                            sx={{ fontWeight: 600, color: '#475569', py: 1, whiteSpace: 'nowrap' }}
+                          >
+                            Triển khai
+                          </TableCell>
                         )}
-                        {columnVisibilityModel.rewardAmount && (
-                          <TableCell sx={{ fontWeight: 'bold', py: 1.5 }}>Tiền thưởng</TableCell>
+                        {showMobileBenefit && (
+                          <TableCell
+                            sx={{ fontWeight: 600, color: '#475569', py: 1, whiteSpace: 'nowrap' }}
+                          >
+                            Làm lợi
+                          </TableCell>
+                        )}
+                        {showMobileReward && (
+                          <TableCell
+                            sx={{ fontWeight: 600, color: '#475569', py: 1, whiteSpace: 'nowrap' }}
+                          >
+                            Thưởng
+                          </TableCell>
                         )}
                         {!isViewOnly && (
-                          <TableCell sx={{ fontWeight: 'bold', py: 1.5 }}>Thao tác</TableCell>
+                          <TableCell
+                            align="right"
+                            sx={{ fontWeight: 600, color: '#475569', py: 1, whiteSpace: 'nowrap' }}
+                          >
+                            Thao tác
+                          </TableCell>
                         )}
                       </TableRow>
                     </TableHead>
                     <TableBody>
                       {filteredIdeas
                         .slice(mobilePage * mobilePageSize, (mobilePage + 1) * mobilePageSize)
-                        .map((idea) => (
-                        <TableRow
-                          key={idea._id}
-                          hover
-                          sx={{ cursor: 'pointer' }}
-                          onClick={() => {
-                            setSelectedIdeaForDetail(idea);
-                            setDetailModalOpen(true);
-                          }}
-                        >
-                          {columnVisibilityModel.ideaCode && (
-                            <TableCell sx={{ py: 1.5 }}>{(idea as any).ideaCode || '-'}</TableCell>
-                          )}
-                          {columnVisibilityModel.fullName && (
-                            <TableCell sx={{ py: 1.5 }}>
-                              <Typography variant="body2" sx={{ fontWeight: 'bold' }}>{idea.fullName || '-'}</Typography>
-                              {columnVisibilityModel.department && (
-                                <Typography variant="caption" color="text.secondary">{idea.department || '-'}</Typography>
+                        .map((idea) => {
+                          const preview = parseCleanIdeaPreview(
+                            idea.idea,
+                            idea.department,
+                            idea.solution
+                          );
+                          return (
+                            <TableRow
+                              key={idea._id}
+                              hover
+                              sx={{ cursor: 'pointer', verticalAlign: 'top' }}
+                              onClick={() => openIdeaDetails(idea, 'detail')}
+                            >
+                              {showMobileCode && (
+                                <TableCell sx={{ py: 1, whiteSpace: 'nowrap' }}>
+                                  <Box
+                                    sx={{
+                                      ...ideaCodeBadgeSx,
+                                      whiteSpace: 'nowrap',
+                                      wordBreak: 'normal',
+                                      overflowWrap: 'normal',
+                                    }}
+                                  >
+                                    {(idea as any).ideaCode || '—'}
+                                  </Box>
+                                </TableCell>
                               )}
-                            </TableCell>
-                          )}
-                          {columnVisibilityModel.department && !columnVisibilityModel.fullName && (
-                            <TableCell sx={{ py: 1.5 }}>{idea.department || '-'}</TableCell>
-                          )}
-                          {columnVisibilityModel.status && (
-                            <TableCell sx={{ py: 1.5 }}>
-                              <StatusCell row={idea} />
-                            </TableCell>
-                          )}
-                          {columnVisibilityModel.implementationStatus && (
-                            <TableCell sx={{ py: 1.5 }}>
-                              <ImplementationStatusCell row={idea} />
-                            </TableCell>
-                          )}
-                          {columnVisibilityModel.benefitValue && (
-                            <TableCell sx={{ py: 1.5 }}>
-                              {((idea as any).benefitValue > 0)
-                                ? `${(idea as any).benefitValue.toLocaleString('vi-VN')} đ`
-                                : '-'}
-                            </TableCell>
-                          )}
-                          {columnVisibilityModel.rewardAmount && (
-                            <TableCell sx={{ py: 1.5 }}>
-                              {((idea as any).rewardAmount > 0)
-                                ? `${(idea as any).rewardAmount.toLocaleString('vi-VN')} đ`
-                                : '-'}
-                            </TableCell>
-                          )}
-                          {!isViewOnly && (
-                            <TableCell sx={{ py: 1.5 }}>
-                              <Box sx={{ display: 'flex', gap: 0.5 }}>
-                                <IconButton
-                                  size="small"
-                                  color="primary"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleEdit(idea);
+                              {showMobileSubmitter && (
+                                <TableCell sx={{ py: 1, minWidth: 140 }}>
+                                  <Typography
+                                    variant="body2"
+                                    sx={{ fontWeight: 600, color: '#0F172A', fontSize: '0.8125rem' }}
+                                  >
+                                    {idea.fullName || '—'}
+                                  </Typography>
+                                  {showMobileDept && (
+                                    <Typography variant="caption" sx={{ color: '#475569' }}>
+                                      {idea.department || '—'}
+                                    </Typography>
+                                  )}
+                                </TableCell>
+                              )}
+                              {showMobileDept && !showMobileSubmitter && (
+                                <TableCell sx={{ py: 1, minWidth: 120 }}>
+                                  {idea.department || '—'}
+                                </TableCell>
+                              )}
+                              {showMobileIdea && (
+                                <TableCell sx={{ py: 1, minWidth: 190 }}>
+                                  <Typography
+                                    variant="body2"
+                                    sx={{
+                                      fontSize: '0.8125rem',
+                                      fontWeight: 500,
+                                      color: '#0F172A',
+                                      display: '-webkit-box',
+                                      WebkitLineClamp: 2,
+                                      WebkitBoxOrient: 'vertical',
+                                      overflow: 'hidden',
+                                    }}
+                                  >
+                                    {preview.title}
+                                  </Typography>
+                                </TableCell>
+                              )}
+                              {showMobileStatus && (
+                                <TableCell sx={{ py: 1, whiteSpace: 'nowrap' }}>
+                                  <StatusCell
+                                    row={idea}
+                                    isViewOnly={isViewOnly}
+                                    onStatusChange={handleStatusChange}
+                                  />
+                                </TableCell>
+                              )}
+                              {showMobileImpl && (
+                                <TableCell sx={{ py: 1, whiteSpace: 'nowrap' }}>
+                                  <ImplementationStatusCell
+                                    row={idea}
+                                    isViewOnly={isViewOnly}
+                                    onImplementationStatusChange={handleImplementationStatusChange}
+                                  />
+                                </TableCell>
+                              )}
+                              {showMobileBenefit && (
+                                <TableCell
+                                  sx={{
+                                    py: 1,
+                                    fontVariantNumeric: 'tabular-nums',
+                                    whiteSpace: 'nowrap',
                                   }}
                                 >
-                                  <EditIcon fontSize="small" />
-                                </IconButton>
-                                <IconButton
-                                  size="small"
-                                  color="error"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleDelete(idea._id);
+                                  {(idea as any).benefitValue > 0
+                                    ? `${(idea as any).benefitValue.toLocaleString('vi-VN')}\u00A0đ`
+                                    : '—'}
+                                </TableCell>
+                              )}
+                              {showMobileReward && (
+                                <TableCell
+                                  sx={{
+                                    py: 1,
+                                    fontVariantNumeric: 'tabular-nums',
+                                    whiteSpace: 'nowrap',
                                   }}
                                 >
-                                  <DeleteIcon fontSize="small" />
-                                </IconButton>
-                              </Box>
-                            </TableCell>
-                          )}
-                        </TableRow>
-                      ))}
+                                  {(idea as any).rewardAmount > 0
+                                    ? `${(idea as any).rewardAmount.toLocaleString('vi-VN')}\u00A0đ`
+                                    : '—'}
+                                </TableCell>
+                              )}
+                              {!isViewOnly && (
+                                <TableCell align="right" sx={{ py: 1, whiteSpace: 'nowrap' }}>
+                                  <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.25 }}>
+                                    <IconButton
+                                      size="small"
+                                      aria-label="Sửa"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleEdit(idea);
+                                      }}
+                                      sx={{ color: '#64748B', '&:hover': { color: '#0F172A' } }}
+                                    >
+                                      <EditOutlinedIcon sx={{ fontSize: 17 }} />
+                                    </IconButton>
+                                    <IconButton
+                                      size="small"
+                                      aria-label="Xóa"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDelete(idea._id);
+                                      }}
+                                      sx={{ color: '#64748B', '&:hover': { color: '#DC2626' } }}
+                                    >
+                                      <DeleteOutlineIcon sx={{ fontSize: 17 }} />
+                                    </IconButton>
+                                  </Box>
+                                </TableCell>
+                              )}
+                            </TableRow>
+                          );
+                        })}
                     </TableBody>
                   </Table>
                 </TableContainer>
               )}
 
-              {/* Mobile Table Pagination */}
-              {mobileViewMode === 'table' && filteredIdeas.length > 0 && (
-                <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', mt: 2, gap: 2 }}>
+              {/* Mobile Pagination */}
+              {filteredIdeas.length > 0 && (
+                <Box
+                  sx={{
+                    display: 'flex',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    mt: 1.5,
+                    gap: 1.5,
+                  }}
+                >
                   <Button
                     variant="outlined"
                     size="small"
@@ -3346,42 +5120,33 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                   >
                     Trước
                   </Button>
-                  <Typography variant="body2">
+                  <Typography
+                    variant="body2"
+                    sx={{ color: '#475569', fontVariantNumeric: 'tabular-nums', fontSize: '0.8125rem' }}
+                  >
                     Trang {mobilePage + 1} / {Math.ceil(filteredIdeas.length / mobilePageSize)}
                   </Typography>
                   <Button
                     variant="outlined"
                     size="small"
-                    onClick={() => setMobilePage(Math.min(Math.ceil(filteredIdeas.length / mobilePageSize) - 1, mobilePage + 1))}
+                    onClick={() =>
+                      setMobilePage(
+                        Math.min(Math.ceil(filteredIdeas.length / mobilePageSize) - 1, mobilePage + 1)
+                      )
+                    }
                     disabled={mobilePage >= Math.ceil(filteredIdeas.length / mobilePageSize) - 1}
                   >
                     Sau
                   </Button>
                 </Box>
               )}
-
-              {/* Mobile FAB for adding new idea */}
-              {!isViewOnly && (
-                <Fab
-                  color="primary"
-                  aria-label="Thêm ý tưởng"
-                  onClick={handleAdd}
-                  sx={{
-                    position: 'fixed',
-                    bottom: 16,
-                    right: 16,
-                    zIndex: 1000
-                  }}
-                >
-                  <AddIcon />
-                </Fab>
-              )}
             </Box>
           ) : (
-            // Desktop View: DataGrid
+            /* Desktop DataGrid */
             <DataGrid
               rows={filteredIdeas}
               columns={columns}
+              columnHeaderHeight={38}
               columnVisibilityModel={columnVisibilityModel}
               onColumnVisibilityModelChange={(model) => {
                 setTableViewPreset('custom');
@@ -3389,90 +5154,144 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
               }}
               onRowClick={(params) => openIdeaDetails(params.row as Idea)}
               getRowId={(row) => row._id}
+              getRowClassName={(params) =>
+                detailModalOpen && selectedIdeaForDetail?._id === params.id
+                  ? 'vico-row-selected'
+                  : ''
+              }
               paginationModel={paginationModel}
               onPaginationModelChange={setPaginationModel}
               pageSizeOptions={[10, 25, 50]}
               disableRowSelectionOnClick
+              disableVirtualization={showFullWidthTable}
+              columnBuffer={showFullWidthTable ? 30 : 3}
               loading={loading}
-              getRowHeight={() => showFullWidthTable ? 200 : 'auto'}
-              getEstimatedRowHeight={() => 104}
+              getRowHeight={getRowHeight}
+              getEstimatedRowHeight={() => 84}
+              autoHeight
               sx={{
                 width: '100%',
-                '& .MuiDataGrid-row': {
-                  cursor: 'pointer'
-                },
-                '& .MuiDataGrid-columnHeader': {
-                  backgroundColor: '#f5f5f5',
-                },
-                '& .MuiDataGrid-cell': {
-                  overflow: 'hidden',
-                  whiteSpace: 'normal',
-                  wordWrap: 'break-word'
-                },
-                '& .MuiDataGrid-columnHeaderTitle': {
-                  whiteSpace: 'normal',
-                  wordWrap: 'break-word'
-                },
-                '& .MuiDataGrid-pinnedColumns': {
-                  backgroundColor: '#fafafa',
-                },
-                '& .MuiDataGrid-pinnedColumns-Footer': {
-                  backgroundColor: '#fafafa',
-                }
               }}
             />
           )}
         </Box>
-
       </Paper>
 
-      {/* Hồ sơ chi tiết: drawer giúp vừa xem danh sách vừa xem trọn một ý tưởng. */}
+      {/* ==========================================
+          4. Detail Drawer ("Hồ sơ ý tưởng")
+          ========================================== */}
       <Drawer
         anchor="right"
         open={detailModalOpen}
         onClose={() => setDetailModalOpen(false)}
-        ModalProps={{ keepMounted: true }}
         PaperProps={{
           sx: {
-            width: isSmallMobile ? '100%' : { sm: 620, md: 720 },
+            width: isSmallMobile ? '100%' : { sm: 620, md: 700 },
             maxWidth: '100vw',
             display: 'flex',
             flexDirection: 'column',
-            backgroundColor: '#f8fafc'
-          }
+            backgroundColor: '#F8FAFC',
+            borderLeft: '1px solid #E2E8F0',
+          },
         }}
       >
+        {/* Drawer Header with Prev / Next Navigation */}
         <Box
           sx={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            gap: 1.5,
             px: 2.5,
-            py: 2,
-            backgroundColor: '#fff',
-            borderBottom: '1px solid #e2e8f0'
+            py: 1.75,
+            backgroundColor: '#FFFFFF',
+            borderBottom: '1px solid #E2E8F0',
           }}
         >
-          <Box>
-            <Typography variant="h6" sx={{ fontWeight: 800, color: '#0f172a' }}>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="h6" sx={{ fontWeight: 600, color: '#0F172A', lineHeight: 1.25 }}>
               Hồ sơ ý tưởng
             </Typography>
-            <Typography variant="caption" color="text.secondary">
-              Xem toàn bộ thông tin mà không cần kéo ngang bảng
+            <Typography
+              variant="caption"
+              sx={{ color: '#64748B', fontVariantNumeric: 'tabular-nums' }}
+            >
+              {currentDetailIndex >= 0
+                ? `Ý tưởng ${currentDetailIndex + 1} / ${filteredIdeas.length}`
+                : 'Xem toàn bộ thông tin chi tiết của ý tưởng'}
             </Typography>
           </Box>
-          <IconButton aria-label="Đóng hồ sơ ý tưởng" onClick={() => setDetailModalOpen(false)}>
-            <CloseIcon />
-          </IconButton>
+
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+            <Tooltip title="Ý tưởng trước">
+              <span>
+                <IconButton
+                  aria-label="Ý tưởng trước"
+                  size="small"
+                  disabled={currentDetailIndex <= 0}
+                  onClick={handlePrevIdea}
+                  sx={{
+                    color: '#475569',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '6px',
+                    width: 30,
+                    height: 30,
+                  }}
+                >
+                  <KeyboardArrowUpIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title="Ý tưởng tiếp">
+              <span>
+                <IconButton
+                  aria-label="Ý tưởng tiếp"
+                  size="small"
+                  disabled={
+                    currentDetailIndex < 0 || currentDetailIndex >= filteredIdeas.length - 1
+                  }
+                  onClick={handleNextIdea}
+                  sx={{
+                    color: '#475569',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '6px',
+                    width: 30,
+                    height: 30,
+                  }}
+                >
+                  <KeyboardArrowDownIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <IconButton
+              aria-label="Đóng hồ sơ ý tưởng"
+              onClick={() => setDetailModalOpen(false)}
+              size="small"
+              sx={{
+                ml: 0.5,
+                color: '#64748B',
+                width: 30,
+                height: 30,
+                '&:hover': { color: '#0F172A', backgroundColor: '#F1F5F9' },
+              }}
+            >
+              <CloseIcon sx={{ fontSize: 19 }} />
+            </IconButton>
+          </Box>
         </Box>
+
         {!isViewOnly && selectedIdeaForDetail && (
-          <Box sx={{ backgroundColor: '#fff', borderBottom: '1px solid #e2e8f0', px: 2 }}>
+          <Box sx={{ backgroundColor: '#FFFFFF', borderBottom: '1px solid #E2E8F0', px: 2 }}>
             <Tabs
               value={detailTab}
               onChange={(_e, value) => setDetailTab(value)}
               variant="fullWidth"
             >
-              <Tab value="detail" label="Thông tin chi tiết" sx={{ textTransform: 'none', fontWeight: 700 }} />
+              <Tab
+                value="detail"
+                label="Thông tin chi tiết"
+                sx={{ textTransform: 'none', fontWeight: 500 }}
+              />
               <Tab
                 value="history"
                 label={
@@ -3480,264 +5299,646 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                     <HistoryIcon sx={{ fontSize: 17 }} />
                     <span>Lịch sử chỉnh sửa</span>
                     {detailHistoryTotal !== null && (
-                      <Chip
-                        size="small"
-                        label={detailHistoryTotal}
-                        sx={{ height: 18, fontSize: '0.7rem', fontWeight: 700 }}
-                      />
+                      <Typography
+                        component="span"
+                        variant="caption"
+                        sx={{
+                          px: 0.75,
+                          py: 0.125,
+                          borderRadius: '4px',
+                          backgroundColor: '#F1F5F9',
+                          color: '#475569',
+                          fontVariantNumeric: 'tabular-nums',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {detailHistoryTotal}
+                      </Typography>
                     )}
                   </Box>
                 }
-                sx={{ textTransform: 'none', fontWeight: 700 }}
+                sx={{ textTransform: 'none', fontWeight: 500 }}
               />
             </Tabs>
           </Box>
         )}
-        <DialogContent dividers sx={{ flex: 1, px: { xs: 2, sm: 2.5 } }}>
-          {selectedIdeaForDetail && (!isViewOnly && detailTab === 'history' ? (
-            <IdeaHistoryTimeline
-              ideaId={selectedIdeaForDetail._id}
-              active={detailModalOpen && detailTab === 'history'}
-              refreshKey={historyRefreshKey}
-              onTotalChange={setDetailHistoryTotal}
-            />
-          ) : (
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              {/* Header Info */}
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1 }}>
-                <Box>
-                  <Chip
-                    label={(selectedIdeaForDetail as any).ideaCode || 'N/A'}
-                    sx={{ fontWeight: 'bold', backgroundColor: '#e3f2fd', color: '#1976d2', mb: 1 }}
+
+        <DialogContent dividers sx={{ flex: 1, px: { xs: 2, sm: 2.5 }, borderColor: '#E2E8F0' }}>
+          {selectedIdeaForDetail &&
+            (!isViewOnly && detailTab === 'history' ? (
+              <IdeaHistoryTimeline
+                ideaId={selectedIdeaForDetail._id}
+                active={detailModalOpen && detailTab === 'history'}
+                refreshKey={historyRefreshKey}
+                onTotalChange={setDetailHistoryTotal}
+              />
+            ) : (
+              <Box
+                key={selectedIdeaForDetail._id}
+                sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}
+              >
+                {/* Header Submitter Info */}
+                <Box
+                  sx={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-start',
+                    flexWrap: 'wrap',
+                    gap: 1.5,
+                  }}
+                >
+                  <Box>
+                    <Box sx={{ ...ideaCodeBadgeSx, fontSize: '0.8125rem', mb: 0.5 }}>
+                      {(selectedIdeaForDetail as any).ideaCode || '—'}
+                    </Box>
+                    <Typography variant="h6" sx={{ fontWeight: 600, color: '#0F172A' }}>
+                      {selectedIdeaForDetail.fullName || 'Chưa cung cấp tên'}
+                    </Typography>
+                    <Typography variant="body2" sx={{ color: '#475569' }}>
+                      {selectedIdeaForDetail.department || 'Chưa có đơn vị'}
+                    </Typography>
+                    {!isViewOnly &&
+                      (selectedIdeaForDetail.updatedBy || selectedIdeaForDetail.updatedAt) && (
+                        <Typography
+                          variant="caption"
+                          sx={{
+                            color: '#64748B',
+                            display: 'block',
+                            mt: 0.5,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          Cập nhật gần nhất
+                          {selectedIdeaForDetail.updatedBy
+                            ? ` bởi ${selectedIdeaForDetail.updatedBy}`
+                            : ''}
+                          {selectedIdeaForDetail.updatedAt
+                            ? ` lúc ${new Date(selectedIdeaForDetail.updatedAt).toLocaleString(
+                              'vi-VN',
+                              {
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              }
+                            )}`
+                            : ''}
+                        </Typography>
+                      )}
+                  </Box>
+                  <StatusCell
+                    row={selectedIdeaForDetail}
+                    isViewOnly={isViewOnly}
+                    onStatusChange={handleStatusChange}
                   />
-                  <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
-                    {selectedIdeaForDetail.fullName || 'N/A'}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    {selectedIdeaForDetail.department || 'N/A'}
-                  </Typography>
-                  {!isViewOnly && (selectedIdeaForDetail.updatedBy || selectedIdeaForDetail.updatedAt) && (
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                      Cập nhật gần nhất
-                      {selectedIdeaForDetail.updatedBy ? ` bởi ${selectedIdeaForDetail.updatedBy}` : ''}
-                      {selectedIdeaForDetail.updatedAt
-                        ? ` lúc ${new Date(selectedIdeaForDetail.updatedAt).toLocaleString('vi-VN', {
-                            day: '2-digit',
-                            month: '2-digit',
-                            year: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}`
-                        : ''}
-                    </Typography>
-                  )}
                 </Box>
-                <StatusCell row={selectedIdeaForDetail} />
-              </Box>
 
-              <Divider />
+                <Divider />
 
-              {/* Content Sections */}
-              <Accordion defaultExpanded>
-                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                  <Typography sx={{ fontWeight: 'bold' }}>Nội dung ý tưởng</Typography>
-                </AccordionSummary>
-                <AccordionDetails>
-                  <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
-                    {(selectedIdeaForDetail as any).idea || 'Không có'}
-                  </Typography>
-                  {(selectedIdeaForDetail as any).solution && (
-                    <Box sx={{ mt: 2 }}>
-                      <Typography variant="subtitle2" sx={{ fontWeight: 'bold', color: '#1976d2' }}>Thực trạng:</Typography>
-                      <Typography variant="body2">{(selectedIdeaForDetail as any).solution}</Typography>
-                    </Box>
-                  )}
-                  {(selectedIdeaForDetail as any).benefit && (
-                    <Box sx={{ mt: 2 }}>
-                      <Typography variant="subtitle2" sx={{ fontWeight: 'bold', color: '#2e7d32' }}>Giải pháp:</Typography>
-                      <Typography variant="body2">{(selectedIdeaForDetail as any).benefit}</Typography>
-                    </Box>
-                  )}
-                  <Box sx={{ mt: 2, pt: 2, borderTop: '1px solid #eee' }}>
-                    <Typography variant="caption" color="text.secondary">Ngày nộp:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 'bold' }}>
-                      {selectedIdeaForDetail.submissionDate ? new Date(selectedIdeaForDetail.submissionDate).toLocaleDateString('vi-VN') : '-'}
+                {/* 1. Nội dung ý tưởng (includes benefitOutcome, resourcesUsed, scalingOpportunity) */}
+                <Accordion
+                  defaultExpanded
+                  elevation={0}
+                  sx={{
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '10px !important',
+                    '&::before': { display: 'none' },
+                  }}
+                >
+                  <AccordionSummary
+                    expandIcon={<ExpandMoreIcon sx={{ fontSize: 18, color: '#64748B' }} />}
+                  >
+                    <Typography sx={{ fontWeight: 600, color: '#0F172A', fontSize: '0.938rem' }}>
+                      Nội dung ý tưởng
                     </Typography>
-                  </Box>
-                </AccordionDetails>
-              </Accordion>
-
-              {/* Images */}
-              <Accordion>
-                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                  <Typography sx={{ fontWeight: 'bold' }}>Hình ảnh</Typography>
-                </AccordionSummary>
-                <AccordionDetails>
-                  <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-                    {(() => {
-                      const row = selectedIdeaForDetail as any;
-                      if (!row) return null;
-
-                      const isBase64Before = typeof row.beforeImage === 'string' && row.beforeImage.startsWith('data:image');
-                      const beforeImageUrl = (isBase64Before ? row.beforeImage : null) ||
-                        row.beforeImageUrl ||
-                        (row.beforeImagePath ? `${window.location.origin}${row.beforeImagePath}` : null) ||
-                        row.beforeImage;
-
-                      const isBase64After = typeof row.afterImage === 'string' && row.afterImage.startsWith('data:image');
-                      const afterImageUrl = (isBase64After ? row.afterImage : null) ||
-                        row.afterImageUrl ||
-                        (row.afterImagePath ? `${window.location.origin}${row.afterImagePath}` : null) ||
-                        row.afterImage;
-
-                      if (!beforeImageUrl && !afterImageUrl) {
-                        return <Typography variant="body2" color="text.secondary">Không có hình ảnh</Typography>;
-                      }
-
-                      return (
-                        <>
-                          {beforeImageUrl && (
-                            <Box sx={{ textAlign: 'center' }}>
-                              <Typography variant="caption" sx={{ fontWeight: 'bold', display: 'block', mb: 0.5 }}>Hình trước</Typography>
-                              <Box
-                                component="img"
-                                src={beforeImageUrl}
-                                alt="Hình trước"
-                                sx={{ maxWidth: '100%', maxHeight: 220, borderRadius: 1, cursor: 'pointer', border: '1px solid #ddd', objectFit: 'contain' }}
-                                onClick={() => handleImageClick(beforeImageUrl, `Hình trước - ${row.ideaCode || 'N/A'}`)}
-                              />
-                            </Box>
-                          )}
-                          {afterImageUrl && (
-                            <Box sx={{ textAlign: 'center' }}>
-                              <Typography variant="caption" sx={{ fontWeight: 'bold', display: 'block', mb: 0.5 }}>Hình sau</Typography>
-                              <Box
-                                component="img"
-                                src={afterImageUrl}
-                                alt="Hình sau"
-                                sx={{ maxWidth: '100%', maxHeight: 220, borderRadius: 1, cursor: 'pointer', border: '1px solid #ddd', objectFit: 'contain' }}
-                                onClick={() => handleImageClick(afterImageUrl, `Hình sau - ${row.ideaCode || 'N/A'}`)}
-                              />
-                            </Box>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </Box>
-                </AccordionDetails>
-              </Accordion>
-
-              {/* Reward Info - Luôn hiển thị section, chỉ ẩn Giá trị làm lợi và Tiền thưởng khi không phải Hoàn thành */}
-              <Accordion>
-                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                  <Typography sx={{ fontWeight: 'bold' }}>Thông tin khen thưởng</Typography>
-                </AccordionSummary>
-                <AccordionDetails>
-                  <Grid container spacing={2}>
-                    {selectedIdeaForDetail.status === IdeaStatus.DONE && (
-                    <>
-                    <Grid item xs={6}>
-                      <Typography variant="caption" color="text.secondary">Giá trị làm lợi:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 'bold', color: '#2e7d32' }}>
-                        {((selectedIdeaForDetail as any).benefitValue || 0).toLocaleString('vi-VN')} đ
-                      </Typography>
-                    </Grid>
-                    <Grid item xs={6}>
-                      <Typography variant="caption" color="text.secondary">Tiền thưởng:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 'bold', color: '#e65100' }}>
-                        {((selectedIdeaForDetail as any).rewardAmount || 0).toLocaleString('vi-VN')} đ
-                      </Typography>
-                    </Grid>
-                    </>
-                    )}
-                    <Grid item xs={12}>
-                      <Typography variant="caption" color="text.secondary">Tình trạng khen thưởng:</Typography>
-                      <Box sx={{ mt: 0.5 }}>
-                        <RewardStatusCell row={selectedIdeaForDetail} />
-                      </Box>
-                    </Grid>
-                    <Grid item xs={12}>
-                      <Typography variant="caption" color="text.secondary">Phương thức tính thưởng:</Typography>
-                      <Box sx={{ mt: 0.5 }}>
-                        <RewardCalculationMethodCell row={selectedIdeaForDetail} />
-                      </Box>
-                    </Grid>
-                  </Grid>
-                </AccordionDetails>
-              </Accordion>
-
-              {/* Implementation Info */}
-              <Accordion defaultExpanded>
-                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                  <Typography sx={{ fontWeight: 'bold' }}>Triển khai</Typography>
-                </AccordionSummary>
-                <AccordionDetails>
-                  <Grid container spacing={2}>
-                    <Grid item xs={12} sm={6}>
-                      <Typography variant="caption" color="text.secondary">Trạng thái triển khai:</Typography>
-                      <Box sx={{ mt: 0.5 }}>
-                        <ImplementationStatusCell row={selectedIdeaForDetail} />
-                      </Box>
-                    </Grid>
-                    <Grid item xs={12} sm={6}>
-                      <Typography variant="caption" color="text.secondary">Hạn dự kiến hoàn thành:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 'bold', mt: 0.5 }}>
-                        {(selectedIdeaForDetail as any).expectedCompletionDate
-                          ? new Date((selectedIdeaForDetail as any).expectedCompletionDate).toLocaleDateString('vi-VN')
-                          : '-'}
-                      </Typography>
-                    </Grid>
-                    <Grid item xs={12} sm={6}>
-                      <Typography variant="caption" color="text.secondary">Trạng thái duy trì/mở rộng:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 'bold', mt: 0.5 }}>
-                        {(selectedIdeaForDetail as any).netReserveStatus || '-'}
-                      </Typography>
-                    </Grid>
-                    <Grid item xs={12} sm={6}>
-                      <Typography variant="caption" color="text.secondary">Phòng ban triển khai:</Typography>
-                      <Typography variant="body2" sx={{ mt: 0.5 }}>
-                        {(selectedIdeaForDetail as any).implementationDepartment || '-'}
-                      </Typography>
-                    </Grid>
-                    <Grid item xs={12}>
-                      <Typography variant="caption" color="text.secondary">Ghi chú lý do (Dừng/Hủy):</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 'bold', mt: 0.5, whiteSpace: 'pre-wrap' }}>
-                        {(selectedIdeaForDetail as any).reasonNote || '-'}
-                      </Typography>
-                    </Grid>
-                  </Grid>
-                </AccordionDetails>
-              </Accordion>
-
-              {/* Note */}
-              {(selectedIdeaForDetail as any).note && (
-                <Accordion>
-                  <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                    <Typography sx={{ fontWeight: 'bold' }}>Ghi chú</Typography>
                   </AccordionSummary>
                   <AccordionDetails>
-                    <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
-                      {(selectedIdeaForDetail as any).note}
+                    <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', color: '#0F172A' }}>
+                      {formatCleanIdeaDetailText(
+                        (selectedIdeaForDetail as any).idea,
+                        selectedIdeaForDetail.department
+                      )}
                     </Typography>
+
+                    {(selectedIdeaForDetail as any).solution && (
+                      <Box sx={{ mt: 2 }}>
+                        <Typography
+                          variant="subtitle2"
+                          sx={{ fontWeight: 600, color: '#1D4ED8', fontSize: '0.8125rem' }}
+                        >
+                          Thực trạng
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{ color: '#0F172A', mt: 0.25, whiteSpace: 'pre-wrap' }}
+                        >
+                          {(selectedIdeaForDetail as any).solution}
+                        </Typography>
+                      </Box>
+                    )}
+
+                    {(selectedIdeaForDetail as any).benefit && (
+                      <Box sx={{ mt: 2 }}>
+                        <Typography
+                          variant="subtitle2"
+                          sx={{ fontWeight: 600, color: '#059669', fontSize: '0.8125rem' }}
+                        >
+                          Giải pháp
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{ color: '#0F172A', mt: 0.25, whiteSpace: 'pre-wrap' }}
+                        >
+                          {(selectedIdeaForDetail as any).benefit}
+                        </Typography>
+                      </Box>
+                    )}
+
+                    {(selectedIdeaForDetail as any).benefitOutcome && (
+                      <Box sx={{ mt: 2 }}>
+                        <Typography
+                          variant="subtitle2"
+                          sx={{ fontWeight: 600, color: '#047857', fontSize: '0.8125rem' }}
+                        >
+                          Lợi ích mang lại
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{ color: '#0F172A', mt: 0.25, whiteSpace: 'pre-wrap' }}
+                        >
+                          {(selectedIdeaForDetail as any).benefitOutcome}
+                        </Typography>
+                      </Box>
+                    )}
+
+                    {(selectedIdeaForDetail as any).resourcesUsed && (
+                      <Box sx={{ mt: 2 }}>
+                        <Typography
+                          variant="subtitle2"
+                          sx={{ fontWeight: 600, color: '#475569', fontSize: '0.8125rem' }}
+                        >
+                          Nguồn lực sử dụng
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{ color: '#0F172A', mt: 0.25, whiteSpace: 'pre-wrap' }}
+                        >
+                          {(selectedIdeaForDetail as any).resourcesUsed}
+                        </Typography>
+                      </Box>
+                    )}
+
+                    {(selectedIdeaForDetail as any).scalingOpportunity && (
+                      <Box sx={{ mt: 2 }}>
+                        <Typography
+                          variant="subtitle2"
+                          sx={{ fontWeight: 600, color: '#0284C7', fontSize: '0.8125rem' }}
+                        >
+                          Cơ hội nhân rộng phát triển
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{ color: '#0F172A', mt: 0.25, whiteSpace: 'pre-wrap' }}
+                        >
+                          {(selectedIdeaForDetail as any).scalingOpportunity}
+                        </Typography>
+                      </Box>
+                    )}
+
+                    <Box sx={{ mt: 2, pt: 1.5, borderTop: '1px solid #E2E8F0' }}>
+                      <Typography variant="caption" sx={{ color: '#64748B' }}>
+                        Ngày nộp
+                      </Typography>
+                      <Typography
+                        variant="body2"
+                        sx={{
+                          fontWeight: 500,
+                          color: '#0F172A',
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {selectedIdeaForDetail.submissionDate
+                          ? new Date(selectedIdeaForDetail.submissionDate).toLocaleDateString(
+                            'vi-VN'
+                          )
+                          : '—'}
+                      </Typography>
+                    </Box>
                   </AccordionDetails>
                 </Accordion>
-              )}
-            </Box>
-          ))}
+
+                {/* 2. Hình ảnh (auto-expanded when images exist, side-by-side grid, keyboard focusable) */}
+                <Accordion
+                  defaultExpanded={detailImages.hasAny}
+                  elevation={0}
+                  sx={{
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '10px !important',
+                    '&::before': { display: 'none' },
+                  }}
+                >
+                  <AccordionSummary
+                    expandIcon={<ExpandMoreIcon sx={{ fontSize: 18, color: '#64748B' }} />}
+                  >
+                    <Typography sx={{ fontWeight: 600, color: '#0F172A', fontSize: '0.938rem' }}>
+                      Hình ảnh
+                    </Typography>
+                  </AccordionSummary>
+                  <AccordionDetails>
+                    {!detailImages.hasAny ? (
+                      <Typography variant="body2" sx={{ color: '#64748B' }}>
+                        Không có hình ảnh
+                      </Typography>
+                    ) : (
+                      <Box
+                        sx={{
+                          display: 'grid',
+                          gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' },
+                          gap: 2,
+                        }}
+                      >
+                        {detailImages.before && (
+                          <Box sx={{ textAlign: 'center' }}>
+                            <Typography
+                              variant="caption"
+                              sx={{
+                                fontWeight: 600,
+                                color: '#475569',
+                                display: 'block',
+                                mb: 0.75,
+                              }}
+                            >
+                              Hình trước
+                            </Typography>
+                            <Box
+                              component="button"
+                              type="button"
+                              onClick={() =>
+                                handleImageClick(
+                                  detailImages.before!,
+                                  `Hình trước - ${(selectedIdeaForDetail as any).ideaCode || 'N/A'}`
+                                )
+                              }
+                              sx={{
+                                p: 0,
+                                border: '1px solid #E2E8F0',
+                                borderRadius: '8px',
+                                background: '#FFFFFF',
+                                cursor: 'pointer',
+                                overflow: 'hidden',
+                                display: 'inline-flex',
+                                maxWidth: '100%',
+                                '&:hover': { borderColor: '#94A3B8' },
+                                '&:focus-visible': {
+                                  outline: '2px solid #2563EB',
+                                  outlineOffset: '2px',
+                                },
+                              }}
+                            >
+                              <Box
+                                component="img"
+                                src={detailImages.before}
+                                alt="Hình trước"
+                                sx={{
+                                  maxWidth: '100%',
+                                  maxHeight: 220,
+                                  objectFit: 'contain',
+                                  display: 'block',
+                                }}
+                              />
+                            </Box>
+                          </Box>
+                        )}
+                        {detailImages.after && (
+                          <Box sx={{ textAlign: 'center' }}>
+                            <Typography
+                              variant="caption"
+                              sx={{
+                                fontWeight: 600,
+                                color: '#475569',
+                                display: 'block',
+                                mb: 0.75,
+                              }}
+                            >
+                              Hình sau
+                            </Typography>
+                            <Box
+                              component="button"
+                              type="button"
+                              onClick={() =>
+                                handleImageClick(
+                                  detailImages.after!,
+                                  `Hình sau - ${(selectedIdeaForDetail as any).ideaCode || 'N/A'}`
+                                )
+                              }
+                              sx={{
+                                p: 0,
+                                border: '1px solid #E2E8F0',
+                                borderRadius: '8px',
+                                background: '#FFFFFF',
+                                cursor: 'pointer',
+                                overflow: 'hidden',
+                                display: 'inline-flex',
+                                maxWidth: '100%',
+                                '&:hover': { borderColor: '#94A3B8' },
+                                '&:focus-visible': {
+                                  outline: '2px solid #2563EB',
+                                  outlineOffset: '2px',
+                                },
+                              }}
+                            >
+                              <Box
+                                component="img"
+                                src={detailImages.after}
+                                alt="Hình sau"
+                                sx={{
+                                  maxWidth: '100%',
+                                  maxHeight: 220,
+                                  objectFit: 'contain',
+                                  display: 'block',
+                                }}
+                              />
+                            </Box>
+                          </Box>
+                        )}
+                      </Box>
+                    )}
+                  </AccordionDetails>
+                </Accordion>
+
+                {/* 3. Thông tin khen thưởng (Admin always sees benefitValue/rewardAmount + rewardApprovalDate & calculationDescription) */}
+                <Accordion
+                  elevation={0}
+                  sx={{
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '10px !important',
+                    '&::before': { display: 'none' },
+                  }}
+                >
+                  <AccordionSummary
+                    expandIcon={<ExpandMoreIcon sx={{ fontSize: 18, color: '#64748B' }} />}
+                  >
+                    <Typography sx={{ fontWeight: 600, color: '#0F172A', fontSize: '0.938rem' }}>
+                      Thông tin khen thưởng
+                    </Typography>
+                  </AccordionSummary>
+                  <AccordionDetails>
+                    <Grid container spacing={2}>
+                      {(!isViewOnly || selectedIdeaForDetail.status === IdeaStatus.DONE) && (
+                        <>
+                          <Grid item xs={6}>
+                            <Typography variant="caption" sx={{ color: '#64748B' }}>
+                              Giá trị làm lợi
+                            </Typography>
+                            <Typography
+                              variant="body2"
+                              sx={{
+                                fontWeight: 600,
+                                color: '#047857',
+                                fontVariantNumeric: 'tabular-nums',
+                                mt: 0.25,
+                              }}
+                            >
+                              {((selectedIdeaForDetail as any).benefitValue || 0).toLocaleString(
+                                'vi-VN'
+                              )}
+                              {'\u00A0đ'}
+                            </Typography>
+                          </Grid>
+                          <Grid item xs={6}>
+                            <Typography variant="caption" sx={{ color: '#64748B' }}>
+                              Tiền thưởng
+                            </Typography>
+                            <Typography
+                              variant="body2"
+                              sx={{
+                                fontWeight: 600,
+                                color: '#0F172A',
+                                fontVariantNumeric: 'tabular-nums',
+                                mt: 0.25,
+                              }}
+                            >
+                              {((selectedIdeaForDetail as any).rewardAmount || 0).toLocaleString(
+                                'vi-VN'
+                              )}
+                              {'\u00A0đ'}
+                            </Typography>
+                          </Grid>
+                        </>
+                      )}
+
+                      <Grid item xs={12} sm={6}>
+                        <Typography variant="caption" sx={{ color: '#64748B' }}>
+                          Tình trạng khen thưởng
+                        </Typography>
+                        <Box sx={{ mt: 0.5 }}>
+                          <RewardStatusCell
+                            row={selectedIdeaForDetail}
+                            isViewOnly={isViewOnly}
+                            onRewardStatusesChange={handleRewardStatusesChange}
+                          />
+                        </Box>
+                      </Grid>
+
+                      <Grid item xs={12} sm={6}>
+                        <Typography variant="caption" sx={{ color: '#64748B' }}>
+                          Phương thức tính thưởng
+                        </Typography>
+                        <Box sx={{ mt: 0.5 }}>
+                          <RewardCalculationMethodCell
+                            row={selectedIdeaForDetail}
+                            isViewOnly={isViewOnly}
+                            onMethodChange={handleRewardCalculationMethodChange}
+                          />
+                        </Box>
+                      </Grid>
+
+                      {!isViewOnly && (
+                        <>
+                          <Grid item xs={12} sm={6}>
+                            <Typography variant="caption" sx={{ color: '#64748B' }}>
+                              Ngày duyệt khen thưởng
+                            </Typography>
+                            <Typography
+                              variant="body2"
+                              sx={{
+                                fontWeight: 500,
+                                color: '#0F172A',
+                                fontVariantNumeric: 'tabular-nums',
+                                mt: 0.25,
+                              }}
+                            >
+                              {(selectedIdeaForDetail as any).rewardApprovalDate
+                                ? new Date(
+                                  (selectedIdeaForDetail as any).rewardApprovalDate
+                                ).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+                                : '—'}
+                            </Typography>
+                          </Grid>
+                          {(selectedIdeaForDetail as any).calculationDescription && (
+                            <Grid item xs={12}>
+                              <Typography variant="caption" sx={{ color: '#64748B' }}>
+                                Mô tả cách tính
+                              </Typography>
+                              <Typography
+                                variant="body2"
+                                sx={{ color: '#0F172A', mt: 0.25, whiteSpace: 'pre-wrap' }}
+                              >
+                                {(selectedIdeaForDetail as any).calculationDescription}
+                              </Typography>
+                            </Grid>
+                          )}
+                        </>
+                      )}
+                    </Grid>
+                  </AccordionDetails>
+                </Accordion>
+
+                {/* 4. Triển khai */}
+                <Accordion
+                  defaultExpanded
+                  elevation={0}
+                  sx={{
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '10px !important',
+                    '&::before': { display: 'none' },
+                  }}
+                >
+                  <AccordionSummary
+                    expandIcon={<ExpandMoreIcon sx={{ fontSize: 18, color: '#64748B' }} />}
+                  >
+                    <Typography sx={{ fontWeight: 600, color: '#0F172A', fontSize: '0.938rem' }}>
+                      Triển khai
+                    </Typography>
+                  </AccordionSummary>
+                  <AccordionDetails>
+                    <Grid container spacing={2}>
+                      <Grid item xs={12} sm={6}>
+                        <Typography variant="caption" sx={{ color: '#64748B' }}>
+                          Trạng thái triển khai
+                        </Typography>
+                        <Box sx={{ mt: 0.5 }}>
+                          <ImplementationStatusCell
+                            row={selectedIdeaForDetail}
+                            isViewOnly={isViewOnly}
+                            onImplementationStatusChange={handleImplementationStatusChange}
+                          />
+                        </Box>
+                      </Grid>
+                      <Grid item xs={12} sm={6}>
+                        <Typography variant="caption" sx={{ color: '#64748B' }}>
+                          Hạn dự kiến hoàn thành
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{
+                            fontWeight: 500,
+                            color: '#0F172A',
+                            fontVariantNumeric: 'tabular-nums',
+                            mt: 0.5,
+                          }}
+                        >
+                          {(selectedIdeaForDetail as any).expectedCompletionDate
+                            ? new Date(
+                              (selectedIdeaForDetail as any).expectedCompletionDate
+                            ).toLocaleDateString('vi-VN')
+                            : '—'}
+                        </Typography>
+                      </Grid>
+                      <Grid item xs={12} sm={6}>
+                        <Typography variant="caption" sx={{ color: '#64748B' }}>
+                          Trạng thái duy trì/mở rộng
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{ fontWeight: 500, color: '#0F172A', mt: 0.5 }}
+                        >
+                          {(selectedIdeaForDetail as any).netReserveStatus || '—'}
+                        </Typography>
+                      </Grid>
+                      <Grid item xs={12} sm={6}>
+                        <Typography variant="caption" sx={{ color: '#64748B' }}>
+                          Phòng ban triển khai
+                        </Typography>
+                        <Typography variant="body2" sx={{ color: '#0F172A', mt: 0.5 }}>
+                          {(selectedIdeaForDetail as any).implementationDepartment || '—'}
+                        </Typography>
+                      </Grid>
+                      <Grid item xs={12}>
+                        <Typography variant="caption" sx={{ color: '#64748B' }}>
+                          Ghi chú lý do (Dừng/Hủy)
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{
+                            fontWeight: 500,
+                            color: '#0F172A',
+                            mt: 0.5,
+                            whiteSpace: 'pre-wrap',
+                          }}
+                        >
+                          {(selectedIdeaForDetail as any).reasonNote || '—'}
+                        </Typography>
+                      </Grid>
+                    </Grid>
+                  </AccordionDetails>
+                </Accordion>
+
+                {/* 5. Ghi chú (MUST remain defaultExpanded={false} with exact heading "Ghi chú" for E2E) */}
+                {(selectedIdeaForDetail as any).note && (
+                  <Accordion
+                    defaultExpanded={false}
+                    elevation={0}
+                    sx={{
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '10px !important',
+                      '&::before': { display: 'none' },
+                    }}
+                  >
+                    <AccordionSummary
+                      expandIcon={<ExpandMoreIcon sx={{ fontSize: 18, color: '#64748B' }} />}
+                    >
+                      <Typography sx={{ fontWeight: 600, color: '#0F172A', fontSize: '0.938rem' }}>
+                        Ghi chú
+                      </Typography>
+                    </AccordionSummary>
+                    <AccordionDetails>
+                      <Typography
+                        variant="body2"
+                        sx={{ whiteSpace: 'pre-wrap', color: '#0F172A' }}
+                      >
+                        {(selectedIdeaForDetail as any).note}
+                      </Typography>
+                    </AccordionDetails>
+                  </Accordion>
+                )}
+              </Box>
+            ))}
         </DialogContent>
+
         {!isViewOnly && (
-          <DialogActions sx={{ p: 2, gap: 1 }}>
-            <Button onClick={() => setDetailModalOpen(false)} variant="outlined">
+          <DialogActions
+            sx={{
+              px: 2.5,
+              py: 1.5,
+              gap: 1,
+              backgroundColor: '#FFFFFF',
+              borderTop: '1px solid #E2E8F0',
+            }}
+          >
+            <Button onClick={() => setDetailModalOpen(false)} variant="outlined" size="small">
               Đóng
             </Button>
             <Button
               onClick={() => {
                 setDetailModalOpen(false);
-                handleEdit(selectedIdeaForDetail!);
+                if (selectedIdeaForDetail) handleEdit(selectedIdeaForDetail);
               }}
               variant="contained"
               color="primary"
-              startIcon={<EditIcon />}
+              size="small"
+              startIcon={<EditOutlinedIcon sx={{ fontSize: 16 }} />}
             >
               Sửa
             </Button>
@@ -3745,6 +5946,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         )}
       </Drawer>
 
+      {/* Dialogs */}
       <IdeaDialog
         open={isDialogOpen}
         onClose={() => setIsDialogOpen(false)}
@@ -3767,7 +5969,10 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         open={isRewardStatusDialogOpen}
         onClose={handleRewardStatusDialogClose}
         onConfirm={handleRewardStatusConfirm}
-        currentStatuses={(ideas.find(i => i._id === pendingStatusChange?.ideaId) as any)?.rewardStatuses || []}
+        currentStatuses={
+          (ideas.find((i) => i._id === pendingStatusChange?.ideaId) as any)?.rewardStatuses ||
+          EMPTY_REWARD_STATUSES
+        }
         targetStatus={pendingStatusChange?.newStatus || ''}
       />
       <ImportDialog
@@ -3776,6 +5981,10 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         onSuccess={() => {
           fetchIdeas();
         }}
+      />
+      <RaceConfigDialog
+        open={isRaceConfigOpen}
+        onClose={() => setIsRaceConfigOpen(false)}
       />
     </Box>
   );

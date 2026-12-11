@@ -61,6 +61,7 @@ export interface IIdea extends Document {
   expectedCompletionDate?: Date; // Hạn dự kiến hoàn thành (dự kiến)
   netReserveStatus?: string; // Trạng thái duy trì/mở rộng
   reasonNote?: string; // Ghi chú lý do (Dừng/Hủy)
+  laborType?: '' | 'Lao động trực tiếp' | 'Lao động gián tiếp'; // Phân loại lao động
   updatedAt?: Date;
   updatedBy?: string;
 }
@@ -110,6 +111,11 @@ const IdeaSchema: Schema = new Schema({
   expectedCompletionDate: { type: Date, required: false }, // Hạn dự kiến hoàn thành (dự kiến)
   netReserveStatus: { type: String, required: false }, // Trạng thái duy trì mở rộng
   reasonNote: { type: String, required: false }, // Ghi chú lý do (Đăng/Huy)
+  laborType: {
+    type: String,
+    enum: ['', 'Lao động trực tiếp', 'Lao động gián tiếp'],
+    required: false
+  },
   updatedAt: { type: Date, required: false },
   updatedBy: { type: String, required: false },
 });

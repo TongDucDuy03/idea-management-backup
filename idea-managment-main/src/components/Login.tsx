@@ -15,8 +15,8 @@ import {
   VisibilityOff,
   LockOutlined,
   PersonOutline,
+  ArrowBack as ArrowBackIcon,
 } from '@mui/icons-material';
-import { COLORS } from '../theme/theme';
 import api, { setSession } from '../api/config';
 
 const Login: React.FC = () => {
@@ -45,230 +45,186 @@ const Login: React.FC = () => {
     }
   };
 
+  const workflowSteps = [
+    {
+      step: '01',
+      title: 'Tiếp nhận & cấp mã tự động',
+      desc: 'Ghi nhận đề xuất từ hơn 20 phòng ban, phân xưởng sản xuất theo thời gian thực.',
+    },
+    {
+      step: '02',
+      title: 'Thẩm định & phân công triển khai',
+      desc: 'Theo dõi tiến độ thực hiện, đơn vị chủ trì và hạn hoàn thành minh bạch.',
+    },
+    {
+      step: '03',
+      title: 'Báo cáo A3 & xét duyệt khen thưởng',
+      desc: 'Chuẩn hóa hồ sơ cải tiến khổ A3, tổng hợp giá trị làm lợi và chi thưởng.',
+    },
+  ];
+
   return (
-    <Box
-      sx={{
-        minHeight: '100vh',
-        display: 'flex',
-        overflow: 'hidden',
-      }}
-    >
-      {/* Left Panel – Branding */}
+    <Box sx={{ minHeight: '100vh', display: 'flex', backgroundColor: '#FFFFFF' }}>
+      {/* Left Panel – Industrial Enterprise Brand */}
       <Box
         sx={{
           display: { xs: 'none', md: 'flex' },
-          flex: 1,
+          flex: '1 1 52%',
           flexDirection: 'column',
-          justifyContent: 'center',
-          alignItems: 'center',
-          position: 'relative',
-          background: `linear-gradient(135deg, ${COLORS.navy.main} 0%, ${COLORS.slate[800]} 40%, ${COLORS.blue[900]} 100%)`,
-          backgroundSize: '200% 200%',
-          animation: 'gradientShift 8s ease infinite',
-          color: '#fff',
-          p: 6,
-          overflow: 'hidden',
+          justifyContent: 'space-between',
+          backgroundColor: '#0B1120',
+          backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px)',
+          backgroundSize: '22px 22px',
+          color: '#F8FAFC',
+          p: { md: 5, lg: 7 },
+          borderRight: '1px solid rgba(255, 255, 255, 0.08)',
         }}
       >
-        {/* Background decorative elements */}
-        <Box
-          sx={{
-            position: 'absolute',
-            top: '-10%',
-            right: '-10%',
-            width: 400,
-            height: 400,
-            borderRadius: '50%',
-            background: `radial-gradient(circle, ${COLORS.blue[500]}22 0%, transparent 70%)`,
-          }}
-        />
-        <Box
-          sx={{
-            position: 'absolute',
-            bottom: '-15%',
-            left: '-10%',
-            width: 500,
-            height: 500,
-            borderRadius: '50%',
-            background: `radial-gradient(circle, ${COLORS.blue[400]}15 0%, transparent 70%)`,
-          }}
-        />
-
-        <Box
-          sx={{
-            position: 'relative',
-            zIndex: 1,
-            textAlign: 'center',
-            maxWidth: 420,
-          }}
-        >
-          {/* Logo */}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
           <Box
             component="img"
             src="/vico-logo.png"
             alt="VICO"
             sx={{
-              width: 80,
-              height: 80,
-              borderRadius: '20px',
+              height: 30,
+              width: 'auto',
+              maxWidth: 72,
               objectFit: 'contain',
-              backgroundColor: 'rgba(255,255,255,0.1)',
-              backdropFilter: 'blur(10px)',
-              p: 1,
-              mb: 4,
-              animation: 'float 3s ease-in-out infinite',
+              backgroundColor: '#FFFFFF',
+              borderRadius: '6px',
+              px: 1,
+              py: 0.375,
             }}
           />
+          <Typography sx={{ fontWeight: 600, fontSize: '0.9375rem', color: '#F8FAFC' }}>
+            Hệ thống Kaizen VICO
+          </Typography>
+        </Box>
 
+        <Box sx={{ maxWidth: 460, my: 'auto', py: 4 }}>
           <Typography
             variant="h2"
             sx={{
-              fontWeight: 800,
-              mb: 2,
-              lineHeight: 1.2,
-              background: 'linear-gradient(135deg, #ffffff 0%, #93c5fd 100%)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
+              fontWeight: 600,
+              fontSize: { md: '1.875rem', lg: '2.125rem' },
+              lineHeight: 1.25,
+              letterSpacing: '-0.02em',
+              color: '#F8FAFC',
+              mb: 1.5,
             }}
           >
-            Hệ thống Quản lý
-            <br />
-            Ý tưởng Cải tiến
+            Trung tâm điều phối và thẩm định ý tưởng cải tiến
+          </Typography>
+          <Typography sx={{ color: '#94A3B8', fontSize: '0.9375rem', lineHeight: 1.6, mb: 4 }}>
+            Nền tảng quản trị tập trung dành cho Hội đồng Kaizen, Phòng Cải tiến và lãnh đạo các đơn vị trực thuộc VICO.
           </Typography>
 
-          <Typography
-            variant="body1"
-            sx={{
-              color: COLORS.slate[400],
-              lineHeight: 1.8,
-              fontSize: '1.05rem',
-            }}
-          >
-            Nền tảng số hóa quy trình tiếp nhận, đánh giá
-            <br />
-            và khen thưởng ý tưởng cải tiến toàn doanh nghiệp
-          </Typography>
-
-          {/* Stats */}
-          <Box
-            sx={{
-              display: 'flex',
-              gap: 4,
-              mt: 5,
-              justifyContent: 'center',
-            }}
-          >
-            {[
-              { label: 'Phòng ban', value: '20+' },
-              { label: 'Nhanh hơn', value: '10x' },
-              { label: 'Bảo mật', value: '100%' },
-            ].map((stat) => (
-              <Box key={stat.label} sx={{ textAlign: 'center' }}>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {workflowSteps.map((item) => (
+              <Box
+                key={item.step}
+                sx={{
+                  display: 'flex',
+                  gap: 1.75,
+                  p: 1.75,
+                  borderRadius: '10px',
+                  backgroundColor: '#131C31',
+                  border: '1px solid rgba(255, 255, 255, 0.07)',
+                }}
+              >
                 <Typography
-                  variant="h4"
                   sx={{
-                    fontWeight: 800,
-                    color: COLORS.blue[400],
-                    mb: 0.5,
-                  }}
-                >
-                  {stat.value}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  sx={{
-                    color: COLORS.slate[500],
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
                     fontSize: '0.75rem',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.05em',
+                    fontWeight: 600,
+                    color: '#60A5FA',
+                    backgroundColor: 'rgba(37, 99, 235, 0.16)',
+                    border: '1px solid rgba(96, 165, 250, 0.25)',
+                    borderRadius: '6px',
+                    px: 1,
+                    py: 0.375,
+                    height: 'fit-content',
+                    fontVariantNumeric: 'tabular-nums',
                   }}
                 >
-                  {stat.label}
+                  {item.step}
                 </Typography>
+                <Box>
+                  <Typography sx={{ fontWeight: 600, fontSize: '0.875rem', color: '#F8FAFC', mb: 0.25 }}>
+                    {item.title}
+                  </Typography>
+                  <Typography sx={{ fontSize: '0.8125rem', color: '#94A3B8', lineHeight: 1.5 }}>
+                    {item.desc}
+                  </Typography>
+                </Box>
               </Box>
             ))}
           </Box>
         </Box>
+
+        <Typography variant="caption" sx={{ color: '#64748B' }}>
+          © {new Date().getFullYear()} VICO – Quản trị nội bộ
+        </Typography>
       </Box>
 
-      {/* Right Panel – Login Form */}
+      {/* Right Panel – Auth Form */}
       <Box
         sx={{
-          flex: { xs: 1, md: '0 0 480px' },
+          flex: { xs: 1, md: '0 0 460px', lg: '0 0 500px' },
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
           alignItems: 'center',
           px: { xs: 3, sm: 6 },
           py: 4,
-          backgroundColor: '#fff',
+          backgroundColor: '#FFFFFF',
         }}
       >
-        <Box
-          className="animate-fadeInUp"
-          sx={{ width: '100%', maxWidth: 380 }}
-        >
-          {/* Mobile Logo */}
+        <Box sx={{ width: '100%', maxWidth: 370 }}>
+          {/* Mobile Brand */}
           <Box
             sx={{
               display: { xs: 'flex', md: 'none' },
               alignItems: 'center',
-              gap: 1.5,
-              mb: 4,
-              justifyContent: 'center',
+              gap: 1.25,
+              mb: 3.5,
             }}
           >
             <Box
               component="img"
               src="/vico-logo.png"
               alt="VICO"
-              sx={{
-                width: 40,
-                height: 40,
-                borderRadius: '10px',
-                objectFit: 'contain',
-              }}
+              sx={{ height: 28, width: 'auto', maxWidth: 68, objectFit: 'contain' }}
             />
-            <Typography
-              variant="h5"
-              sx={{ fontWeight: 800, color: COLORS.navy.main }}
-            >
-              VICO
+            <Typography sx={{ fontWeight: 600, fontSize: '1rem', color: '#0F172A' }}>
+              Quản trị Kaizen VICO
             </Typography>
           </Box>
 
-          {/* Welcome text */}
-          <Box sx={{ mb: 4 }}>
+          <Box sx={{ mb: 3.5 }}>
             <Typography
-              variant="h3"
+              component="h1"
               sx={{
-                fontWeight: 800,
-                color: COLORS.navy.main,
-                mb: 1,
+                fontWeight: 600,
+                fontSize: '1.5rem',
+                letterSpacing: '-0.015em',
+                color: '#0F172A',
+                mb: 0.75,
               }}
             >
-              Đăng nhập
+              Đăng nhập hệ thống
             </Typography>
-            <Typography variant="body1" color="text.secondary">
-              Chào mừng trở lại! Vui lòng nhập thông tin để tiếp tục.
+            <Typography variant="body2" sx={{ color: '#475569' }}>
+              Nhập tài khoản quản trị hoặc tài khoản xem báo cáo để tiếp tục.
             </Typography>
           </Box>
 
-          {/* Error */}
           {error && (
-            <Alert
-              severity="error"
-              sx={{
-                mb: 3,
-                animation: 'scaleIn 0.3s ease-out',
-              }}
-              onClose={() => setError('')}
-            >
+            <Alert severity="error" sx={{ mb: 2.5 }} onClose={() => setError('')}>
               {error}
             </Alert>
           )}
 
-          {/* Form */}
           <Box component="form" onSubmit={handleSubmit}>
             <TextField
               fullWidth
@@ -281,11 +237,11 @@ const Login: React.FC = () => {
               InputProps={{
                 startAdornment: (
                   <InputAdornment position="start">
-                    <PersonOutline sx={{ color: COLORS.slate[400] }} />
+                    <PersonOutline sx={{ fontSize: 19, color: '#64748B' }} />
                   </InputAdornment>
                 ),
               }}
-              sx={{ mb: 2.5 }}
+              sx={{ mb: 2.25 }}
             />
 
             <TextField
@@ -299,16 +255,17 @@ const Login: React.FC = () => {
               InputProps={{
                 startAdornment: (
                   <InputAdornment position="start">
-                    <LockOutlined sx={{ color: COLORS.slate[400] }} />
+                    <LockOutlined sx={{ fontSize: 19, color: '#64748B' }} />
                   </InputAdornment>
                 ),
                 endAdornment: (
                   <InputAdornment position="end">
                     <IconButton
+                      aria-label={showPassword ? 'Ẩn ký tự' : 'Hiện ký tự'}
                       onClick={() => setShowPassword(!showPassword)}
                       edge="end"
                       size="small"
-                      sx={{ color: COLORS.slate[400] }}
+                      sx={{ color: '#64748B' }}
                     >
                       {showPassword ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
                     </IconButton>
@@ -322,52 +279,33 @@ const Login: React.FC = () => {
               type="submit"
               fullWidth
               variant="contained"
-              size="large"
               disabled={loading || !username || !password}
               sx={{
-                py: 1.5,
-                fontSize: '1rem',
-                fontWeight: 700,
-                borderRadius: '12px',
-                background: `linear-gradient(135deg, ${COLORS.blue[500]} 0%, ${COLORS.blue[600]} 100%)`,
-                boxShadow: `0 4px 14px 0 ${COLORS.blue[500]}40`,
-                '&:hover': {
-                  background: `linear-gradient(135deg, ${COLORS.blue[600]} 0%, ${COLORS.blue[700]} 100%)`,
-                  boxShadow: `0 6px 20px 0 ${COLORS.blue[500]}50`,
-                  transform: 'translateY(-1px)',
-                },
-                '&:active': {
-                  transform: 'translateY(0)',
-                },
-                '&.Mui-disabled': {
-                  background: COLORS.slate[200],
-                  color: COLORS.slate[400],
-                },
-                transition: 'all 0.2s ease',
+                height: 44,
+                fontSize: '0.9375rem',
+                fontWeight: 600,
+                borderRadius: '8px',
+                backgroundColor: '#1D4ED8',
+                '&:hover': { backgroundColor: '#1E40AF' },
               }}
             >
-              {loading ? (
-                <CircularProgress size={24} sx={{ color: '#fff' }} />
-              ) : (
-                'Đăng nhập'
-              )}
+              {loading ? <CircularProgress size={20} sx={{ color: '#FFFFFF' }} /> : 'Đăng nhập'}
             </Button>
           </Box>
 
-          {/* Back to home */}
           <Button
             onClick={() => navigate('/')}
+            startIcon={<ArrowBackIcon sx={{ fontSize: 16 }} />}
             sx={{
-              mt: 3,
-              color: COLORS.slate[500],
-              fontSize: '0.875rem',
-              '&:hover': {
-                color: COLORS.blue[500],
-                backgroundColor: 'transparent',
-              },
+              mt: 2.5,
+              px: 1,
+              color: '#475569',
+              fontSize: '0.84375rem',
+              fontWeight: 500,
+              '&:hover': { color: '#0F172A', backgroundColor: '#F1F5F9' },
             }}
           >
-            ← Quay lại trang chủ
+            Quay lại cổng gửi ý tưởng
           </Button>
         </Box>
       </Box>

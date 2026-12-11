@@ -3,7 +3,6 @@ import {
   Dialog,
   DialogTitle,
   DialogContent,
-  DialogActions,
   TextField,
   Button,
   Box,
@@ -17,14 +16,35 @@ import {
   Tab,
   Typography,
   Paper,
-  Chip
+  Chip,
+  Grid,
+  IconButton,
 } from '@mui/material';
-import { Idea, IdeaStatus, IdeaStatusLabels, RewardCalculationMethod, RewardCalculationMethodLabels, RewardStatus, RewardStatusLabels } from '../types';
+import { Close as CloseIcon, CloudUploadOutlined } from '@mui/icons-material';
+import {
+  Idea,
+  IdeaStatus,
+  IdeaStatusLabels,
+  RewardCalculationMethod,
+  RewardCalculationMethodLabels,
+  RewardStatus,
+  RewardStatusLabels,
+} from '../types';
 import ImageLightbox from './ImageLightbox';
 import { getDepartmentOptions, isRetiredDepartment } from '../constants/departments';
 
-// Helpers to parse legacy records where "idea" may include lines like
-// "Giải pháp: ..." and "Lợi ích: ..."
+const IMPLEMENTATION_STATUS_OPTIONS = [
+  'Đề xuất mới',
+  'Xem xét',
+  'Phản hồi phê duyệt',
+  'Đang triển khai',
+  'Lập báo cáo A3',
+  'Phê duyệt khen thưởng',
+  'Đã khen thưởng',
+  'Không đạt',
+  'Lưu ý tưởng',
+];
+
 const parseFieldFromIdea = (
   ideaText: string | undefined,
   key: 'Giải pháp' | 'Lợi ích'
@@ -46,6 +66,14 @@ const getPureIdeaText = (ideaText: string | undefined) => {
   return filtered.join('\n').trim();
 };
 
+const formatVndHelper = (val: any, fallbackExample: string) => {
+  const num = Number(val);
+  if (Number.isFinite(num) && num > 0) {
+    return `Định dạng: ${num.toLocaleString('vi-VN')}\u00A0đ`;
+  }
+  return fallbackExample;
+};
+
 interface IdeaDialogProps {
   open: boolean;
   onClose: () => void;
@@ -54,89 +82,45 @@ interface IdeaDialogProps {
   isEdit?: boolean;
 }
 
+const EMPTY_DIALOG_STATE: Partial<Idea> = {
+  ideaCode: '',
+  fullName: '',
+  department: '',
+  idea: '',
+  solution: '',
+  benefit: '',
+  implementationDepartment: '',
+  note: '',
+  status: IdeaStatus.DE_NGHI_MOI,
+  benefitValue: 0,
+  rewardAmount: 0,
+  rewardApprovalDate: undefined,
+  rewardCalculationMethod: undefined,
+  rewardStatuses: [],
+  benefitOutcome: '',
+  resourcesUsed: '',
+  calculationDescription: '',
+  scalingOpportunity: '',
+  beforeImage: '',
+  afterImage: '',
+  implementationStatus: '',
+  expectedCompletionDate: undefined,
+  netReserveStatus: '',
+  reasonNote: '',
+  laborType: '',
+};
+
 const IdeaDialog: React.FC<IdeaDialogProps> = ({
   open,
   onClose,
   onSave,
   idea,
-  isEdit = false
+  isEdit = false,
 }) => {
-  // State cho tabs
   const [activeTab, setActiveTab] = useState(0);
-
-  // Style cố định cho TextField để không bị thu nhỏ
-  const textFieldStyle = {
-    '& .MuiInputBase-input': {
-      fontSize: '16px !important',
-      minHeight: '1.4375em !important',
-      padding: '16.5px 14px !important'
-    },
-    '& .MuiInputLabel-root': {
-      fontSize: '16px !important'
-    },
-    '& .MuiOutlinedInput-root': {
-      minHeight: '56px !important',
-      borderRadius: '12px !important',
-      transition: 'all 0.3s ease',
-      '&:hover': {
-        '& .MuiOutlinedInput-notchedOutline': {
-          borderColor: '#1976d2 !important',
-          borderWidth: '2px !important',
-        }
-      },
-      '&.Mui-focused': {
-        boxShadow: '0 4px 12px rgba(25, 118, 210, 0.15)',
-        '& .MuiOutlinedInput-notchedOutline': {
-          borderWidth: '2px !important',
-        }
-      }
-    },
-    '& .MuiInputLabel-root.Mui-focused': {
-      color: '#1976d2 !important',
-      fontWeight: 600
-    }
-  };
-
-  // Style cho Paper (card hình ảnh)
-  const cardStyle = {
-    borderRadius: '16px !important',
-    transition: 'all 0.3s ease',
-    '&:hover': {
-      boxShadow: '0 8px 24px rgba(0, 0, 0, 0.12) !important',
-      transform: 'translateY(-2px)'
-    }
-  };
-
-  const [formData, setFormData] = useState<Partial<Idea>>({
-    ideaCode: '',
-    fullName: '',
-    department: '',
-    idea: '',
-    solution: '',
-    benefit: '',
-    implementationDepartment: '',
-    note: '',
-    status: IdeaStatus.DE_NGHI_MOI,
-    benefitValue: 0,
-    rewardAmount: 0,
-    rewardApprovalDate: undefined,
-    rewardCalculationMethod: undefined,
-    rewardStatuses: [],
-    benefitOutcome: '',
-    resourcesUsed: '',
-    calculationDescription: '',
-    scalingOpportunity: '',
-    beforeImage: '',
-    afterImage: '',
-    // 4 trường mới theo yêu cầu
-    implementationStatus: '',
-    expectedCompletionDate: undefined,
-    netReserveStatus: '',
-    reasonNote: ''
-  });
+  const [formData, setFormData] = useState<Partial<Idea>>(EMPTY_DIALOG_STATE);
   const [error, setError] = useState('');
-  
-  // Lightbox state
+
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [lightboxTitle, setLightboxTitle] = useState<string>('');
@@ -154,13 +138,13 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
   };
 
   useEffect(() => {
+    if (!open) return;
+    setActiveTab(0);
+    setError('');
+
     if (idea) {
-      // Handle legacy status values (backward compatibility)
       let statusValue = idea.status || IdeaStatus.DE_NGHI_MOI;
-      
-      // If status is old value, try to migrate
       if (!Object.values(IdeaStatus).includes(statusValue as IdeaStatus)) {
-        // Legacy compatibility: map old status to new
         const oldStatus = statusValue as string;
         if (oldStatus === 'pending') {
           statusValue = IdeaStatus.DE_NGHI_MOI;
@@ -203,72 +187,43 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
 
       setFormData({
         ...idea,
-        // Ensure problem text is pure, without solution/benefit lines
         idea: getPureIdeaText(idea.idea),
-        // Prefer explicit fields; fall back to parsing from legacy combined text
-        solution: idea.solution || parseFieldFromIdea(idea.idea, 'Giải pháp'),
-        benefit: idea.benefit || parseFieldFromIdea(idea.idea, 'Lợi ích'),
+        solution: idea.solution || '',
+        benefit: idea.benefit || parseFieldFromIdea(idea.idea, 'Giải pháp'),
         implementationDepartment: idea.implementationDepartment || '',
         note: idea.note || '',
         status: statusValue as IdeaStatus,
-        benefitValue: idea.benefitValue || 0,
-        rewardAmount: idea.rewardAmount || 0,
-        rewardApprovalDate: (idea as any).rewardApprovalDate ? (() => {
-          // Adjust for GMT+7 timezone when loading
-          const date = new Date((idea as any).rewardApprovalDate);
-          return date;
-        })() : undefined,
-        rewardCalculationMethod: (idea as any).rewardCalculationMethod || undefined,
-        benefitOutcome: (idea as any).benefitOutcome || '',
-        resourcesUsed: (idea as any).resourcesUsed || '',
-        calculationDescription: (idea as any).calculationDescription || '',
-        scalingOpportunity: (idea as any).scalingOpportunity || '',
+        benefitValue: idea.benefitValue ?? 0,
+        rewardAmount: idea.rewardAmount ?? 0,
+        rewardApprovalDate: anyIdea.rewardApprovalDate
+          ? new Date(anyIdea.rewardApprovalDate)
+          : undefined,
+        rewardCalculationMethod: anyIdea.rewardCalculationMethod || undefined,
+        benefitOutcome:
+          anyIdea.benefitOutcome || parseFieldFromIdea(idea.idea, 'Lợi ích') || '',
+        resourcesUsed: anyIdea.resourcesUsed || '',
+        calculationDescription: anyIdea.calculationDescription || '',
+        scalingOpportunity: anyIdea.scalingOpportunity || '',
         beforeImage: beforeImageUrl,
         afterImage: afterImageUrl,
-        // 4 trường mới
-        implementationStatus: (idea as any).implementationStatus || '',
-        expectedCompletionDate: (idea as any).expectedCompletionDate ? (() => {
-          const date = new Date((idea as any).expectedCompletionDate);
-          return date;
-        })() : undefined,
-        netReserveStatus: (idea as any).netReserveStatus || '',
-        reasonNote: (idea as any).reasonNote || ''
+        implementationStatus: anyIdea.implementationStatus || '',
+        expectedCompletionDate: anyIdea.expectedCompletionDate
+          ? new Date(anyIdea.expectedCompletionDate)
+          : undefined,
+        netReserveStatus: anyIdea.netReserveStatus || '',
+        reasonNote: anyIdea.reasonNote || '',
+        laborType: anyIdea.laborType || '',
       });
     } else {
-      setFormData({
-        ideaCode: '',
-        fullName: '',
-        department: '',
-        idea: '',
-        solution: '',
-        benefit: '',
-        implementationDepartment: '',
-        note: '',
-        status: IdeaStatus.DE_NGHI_MOI,
-        benefitValue: 0,
-        rewardAmount: 0,
-        rewardApprovalDate: undefined,
-        rewardCalculationMethod: undefined,
-        benefitOutcome: '',
-        resourcesUsed: '',
-        calculationDescription: '',
-        scalingOpportunity: '',
-        beforeImage: '',
-        afterImage: '',
-        // 4 trường mới
-        implementationStatus: '',
-        expectedCompletionDate: undefined,
-        netReserveStatus: '',
-        reasonNote: ''
-      });
+      setFormData(EMPTY_DIALOG_STATE);
     }
-  }, [idea]);
+  }, [idea, open]);
 
   const handleTextChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
     setFormData(prev => ({
       ...prev,
-      [name]: value
+      [name]: value,
     }));
   };
 
@@ -276,48 +231,42 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
     const { name, value } = e.target;
     setFormData(prev => ({
       ...prev,
-      [name]: value === '' ? undefined : value
+      [name]: value === '' ? undefined : value,
     }));
   };
 
-  // Hàm tối ưu hóa hình ảnh với compression mạnh hơn
-  const optimizeImage = (file: File, maxWidth: number = 800, maxHeight: number = 600, quality: number = 0.6): Promise<string> => {
-    return new Promise((resolve) => {
+  const optimizeImage = (
+    file: File,
+    maxWidth: number = 800,
+    maxHeight: number = 600,
+    quality: number = 0.6
+  ): Promise<string> => {
+    return new Promise(resolve => {
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d');
       const img = new Image();
-      
+
       img.onload = () => {
-        // Tính toán kích thước mới (giảm kích thước tối đa)
         let { width, height } = img;
-        
+
         if (width > height) {
           if (width > maxWidth) {
             height = (height * maxWidth) / width;
             width = maxWidth;
           }
-        } else {
-          if (height > maxHeight) {
-            width = (width * maxHeight) / height;
-            height = maxHeight;
-          }
+        } else if (height > maxHeight) {
+          width = (width * maxHeight) / height;
+          height = maxHeight;
         }
-        
+
         canvas.width = width;
         canvas.height = height;
-        
-        // Vẽ hình ảnh đã resize
         ctx?.drawImage(img, 0, 0, width, height);
-        
-        // Thử nhiều mức quality để đảm bảo kích thước nhỏ
+
         let optimizedDataUrl = canvas.toDataURL('image/jpeg', quality);
-        
-        // Nếu vẫn quá lớn (>500KB), giảm quality xuống
         if (optimizedDataUrl.length > 500000) {
           optimizedDataUrl = canvas.toDataURL('image/jpeg', 0.4);
         }
-        
-        // Nếu vẫn quá lớn (>300KB), giảm kích thước thêm
         if (optimizedDataUrl.length > 300000) {
           const smallerCanvas = document.createElement('canvas');
           const smallerCtx = smallerCanvas.getContext('2d');
@@ -326,10 +275,10 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
           smallerCtx?.drawImage(canvas, 0, 0, smallerCanvas.width, smallerCanvas.height);
           optimizedDataUrl = smallerCanvas.toDataURL('image/jpeg', 0.3);
         }
-        
+
         resolve(optimizedDataUrl);
       };
-      
+
       img.src = URL.createObjectURL(file);
     });
   };
@@ -340,20 +289,18 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
   ) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    
-    // Kiểm tra kích thước file (giới hạn 15MB)
+
     if (file.size > 15 * 1024 * 1024) {
       setError(`File ${field} quá lớn. Vui lòng chọn file nhỏ hơn 15MB.`);
       return;
     }
-    
+
     try {
-      // Tối ưu hóa hình ảnh trước khi lưu
       const optimizedDataUrl = await optimizeImage(file);
       setFormData(prev => ({ ...prev, [field]: optimizedDataUrl }));
-      setError(''); // Clear any previous errors
-    } catch (error) {
-      console.error(`Error processing ${field} image:`, error);
+      setError('');
+    } catch (err) {
+      console.error(`Error processing ${field} image:`, err);
       setError(`Lỗi khi xử lý hình ảnh ${field}. Vui lòng thử lại.`);
     }
   };
@@ -361,113 +308,148 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      // Prepare data with proper formatting
       const submitData: any = { ...formData };
-      
-      // Convert rewardApprovalDate to ISO string if it exists
+
       if (submitData.rewardApprovalDate) {
         if (submitData.rewardApprovalDate instanceof Date) {
-          // Convert to ISO string (will be in UTC)
           submitData.rewardApprovalDate = submitData.rewardApprovalDate.toISOString();
         } else if (typeof submitData.rewardApprovalDate === 'string') {
-          // If it's already a string (from input), convert to Date then to ISO
-          const dateObj = new Date(submitData.rewardApprovalDate);
-          submitData.rewardApprovalDate = dateObj.toISOString();
+          submitData.rewardApprovalDate = new Date(submitData.rewardApprovalDate).toISOString();
         }
       } else {
-        // Explicitly set to null if it was cleared
         submitData.rewardApprovalDate = null;
       }
 
-      // Convert expectedCompletionDate to ISO string if it exists
       if (submitData.expectedCompletionDate) {
         if (submitData.expectedCompletionDate instanceof Date) {
-          // Convert to ISO string (will be in UTC)
           submitData.expectedCompletionDate = submitData.expectedCompletionDate.toISOString();
         } else if (typeof submitData.expectedCompletionDate === 'string') {
-          // If it's already a string (from input), convert to Date then to ISO
-          const dateObj = new Date(submitData.expectedCompletionDate);
-          submitData.expectedCompletionDate = dateObj.toISOString();
+          submitData.expectedCompletionDate = new Date(submitData.expectedCompletionDate).toISOString();
         }
       } else {
-        // Explicitly set to null if it was cleared
         submitData.expectedCompletionDate = null;
       }
-      
-      // Handle images:
-      // - null or '' → tell backend to clear the image
-      // - base64 data URL → new upload, send to backend
-      // - http/https URL → unchanged existing image loaded from server, DO NOT send back
-      //   (sending a URL back would cause backend to $unset the image path)
+
       const isBase64 = (val: any) => typeof val === 'string' && val.startsWith('data:image');
-      
+
       if (submitData.beforeImage === '' || submitData.beforeImage === null) {
-        submitData.beforeImage = null; // Signal to backend: clear the image
-      } else if (isBase64(submitData.beforeImage)) {
-        // New upload - keep as-is for backend to process
-      } else {
-        // It's a URL from the server - don't send it back, let backend keep existing path
+        submitData.beforeImage = null;
+      } else if (!isBase64(submitData.beforeImage)) {
         delete submitData.beforeImage;
       }
-      
+
       if (submitData.afterImage === '' || submitData.afterImage === null) {
-        submitData.afterImage = null; // Signal to backend: clear the image
-      } else if (isBase64(submitData.afterImage)) {
-        // New upload - keep as-is for backend to process
-      } else {
-        // It's a URL from the server - don't send it back
+        submitData.afterImage = null;
+      } else if (!isBase64(submitData.afterImage)) {
         delete submitData.afterImage;
       }
-      
+
       await onSave(submitData);
       onClose();
-    } catch (error: any) {
-      setError(error.response?.data?.message || 'Có lỗi xảy ra');
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Có lỗi xảy ra');
     }
   };
 
+  const currentImplStatus = (formData as any).implementationStatus || '';
+  const implOptions =
+    currentImplStatus && !IMPLEMENTATION_STATUS_OPTIONS.includes(currentImplStatus)
+      ? [currentImplStatus, ...IMPLEMENTATION_STATUS_OPTIONS]
+      : IMPLEMENTATION_STATUS_OPTIONS;
+
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth>
-      <DialogTitle>
-        {isEdit ? 'Sửa Ý tưởng' : 'Thêm Ý tưởng Mới'}
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth="md"
+      fullWidth
+      PaperProps={{
+        sx: {
+          borderRadius: '12px',
+          border: '1px solid #E2E8F0',
+          boxShadow: '0 20px 25px -5px rgba(15, 23, 42, 0.12), 0 8px 10px -6px rgba(15, 23, 42, 0.08)',
+        },
+      }}
+    >
+      <DialogTitle
+        sx={{
+          px: 3,
+          py: 2,
+          borderBottom: '1px solid #E2E8F0',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600, color: '#0F172A' }}>
+            {isEdit ? 'Sửa Ý tưởng' : 'Thêm Ý tưởng Mới'}
+          </Typography>
+          {isEdit && formData.ideaCode && (
+            <Box
+              component="span"
+              sx={{
+                fontFamily: '"JetBrains Mono", monospace',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                px: 1,
+                py: 0.25,
+                borderRadius: '6px',
+                bgcolor: '#F1F5F9',
+                color: '#334155',
+                border: '1px solid #E2E8F0',
+              }}
+            >
+              {formData.ideaCode}
+            </Box>
+          )}
+        </Box>
+        <IconButton onClick={onClose} size="small" aria-label="Đóng hộp thoại" sx={{ color: '#64748B' }}>
+          <CloseIcon fontSize="small" />
+        </IconButton>
       </DialogTitle>
+
       <form onSubmit={handleSubmit}>
-        <DialogContent sx={{ maxHeight: '80vh', overflowY: 'hidden', display: 'flex', flexDirection: 'column', p: 0 }}>
+        <DialogContent
+          sx={{
+            maxHeight: '80vh',
+            overflowY: 'hidden',
+            display: 'flex',
+            flexDirection: 'column',
+            p: 0,
+          }}
+        >
           {error && (
-            <Alert severity="error" sx={{ m: 2 }}>
+            <Alert severity="error" sx={{ mx: 3, mt: 2, borderRadius: '8px' }}>
               {error}
             </Alert>
           )}
 
-          {/* Tabs */}
-          <Box sx={{ borderBottom: 1, borderColor: 'divider', bgcolor: '#f8f9fa' }}>
+          {/* Underline Tabs */}
+          <Box sx={{ borderBottom: '1px solid #E2E8F0', bgcolor: '#F8FAFC', px: 2 }}>
             <Tabs
               value={activeTab}
               onChange={(_, newValue) => setActiveTab(newValue)}
               variant="scrollable"
               scrollButtons="auto"
               sx={{
+                minHeight: 44,
                 '& .MuiTab-root': {
                   textTransform: 'none',
                   fontWeight: 500,
-                  fontSize: '14px',
-                  minHeight: 48,
-                  borderRadius: '8px 8px 0 0',
-                  margin: '8px 4px 0',
-                  padding: '8px 16px',
-                  transition: 'all 0.2s ease',
+                  fontSize: '0.875rem',
+                  minHeight: 44,
+                  color: '#64748B',
+                  px: 2,
                   '&.Mui-selected': {
                     fontWeight: 600,
-                    bgcolor: 'white',
-                    boxShadow: '0 -2px 8px rgba(0,0,0,0.05)',
+                    color: '#1D4ED8',
                   },
-                  '&:hover': {
-                    bgcolor: 'rgba(25, 118, 210, 0.08)',
-                  }
                 },
                 '& .MuiTabs-indicator': {
-                  display: 'none'
-                }
+                  height: 2,
+                  bgcolor: '#1D4ED8',
+                },
               }}
             >
               <Tab label="Thông tin cơ bản" />
@@ -481,572 +463,628 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
 
           {/* Tab Panels */}
           <Box sx={{ flex: 1, overflowY: 'auto', p: 3 }}>
-            {/* Tab 1: Thông tin cơ bản */}
+            {/* Tab 0: Thông tin cơ bản */}
             {activeTab === 0 && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, maxWidth: 600, mx: 'auto' }}>
-                <TextField
-                  name="ideaCode"
-                  label="Mã ý tưởng"
-                  value={formData.ideaCode || ''}
-                  onChange={handleTextChange}
-                  disabled={isEdit}
-                  fullWidth
-                  sx={textFieldStyle}
-                  helperText={isEdit ? 'Mã ý tưởng không thể thay đổi' : ''}
-                />
-                <TextField
-                  name="fullName"
-                  label="Họ và tên"
-                  value={formData.fullName}
-                  onChange={handleTextChange}
-                  required
-                  fullWidth
-                  sx={textFieldStyle}
-                />
-                <FormControl fullWidth required sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }}>
-                  <InputLabel>Phòng ban</InputLabel>
-                  <Select
-                    name="department"
-                    value={formData.department}
-                    onChange={handleSelectChange}
-                    label="Phòng ban"
-                  >
-                    {getDepartmentOptions(formData.department).map((dept) => (
-                      <MenuItem
-                        key={dept}
-                        value={dept}
-                        disabled={isRetiredDepartment(dept)}
-                      >
-                        {dept}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-                <FormControl fullWidth sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }}>
-                  <InputLabel>Trạng thái</InputLabel>
-                  <Select
-                    name="status"
-                    value={formData.status || IdeaStatus.DE_NGHI_MOI}
-                    onChange={handleSelectChange}
-                    label="Trạng thái"
-                  >
-                    {Object.values(IdeaStatus).map((status) => (
-                      <MenuItem key={status} value={status}>
-                        {IdeaStatusLabels[status]}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-                <TextField
-                  name="note"
-                  label="Ghi chú"
-                  value={formData.note}
-                  onChange={handleTextChange}
-                  fullWidth
-                  multiline
-                  rows={3}
-                  placeholder="Hãy để lại ghi chú..."
-                  sx={textFieldStyle}
-                />
-              </Box>
+              <Grid container spacing={2.25}>
+                <Grid item xs={12} sm={5}>
+                  <TextField
+                    name="ideaCode"
+                    label="Mã ý tưởng"
+                    value={formData.ideaCode || ''}
+                    onChange={handleTextChange}
+                    disabled={isEdit}
+                    fullWidth
+                    size="small"
+                    helperText={isEdit ? 'Mã định danh cố định' : 'Để trống để hệ thống tự cấp mã'}
+                  />
+                </Grid>
+                <Grid item xs={12} sm={7}>
+                  <TextField
+                    name="fullName"
+                    label="Họ và tên"
+                    value={formData.fullName || ''}
+                    onChange={handleTextChange}
+                    required
+                    fullWidth
+                    size="small"
+                  />
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <FormControl fullWidth required size="small">
+                    <InputLabel>Phòng ban</InputLabel>
+                    <Select
+                      name="department"
+                      value={formData.department || ''}
+                      onChange={handleSelectChange}
+                      label="Phòng ban"
+                    >
+                      {(() => {
+                        const opts = getDepartmentOptions(formData.department);
+                        const list =
+                          formData.department && !opts.includes(formData.department)
+                            ? [...opts, formData.department]
+                            : opts;
+                        return list.map(dept => (
+                          <MenuItem key={dept} value={dept} disabled={isRetiredDepartment(dept)}>
+                            {dept}
+                          </MenuItem>
+                        ));
+                      })()}
+                    </Select>
+                  </FormControl>
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Trạng thái</InputLabel>
+                    <Select
+                      name="status"
+                      value={formData.status || IdeaStatus.DE_NGHI_MOI}
+                      onChange={handleSelectChange}
+                      label="Trạng thái"
+                    >
+                      {Object.values(IdeaStatus).map(status => (
+                        <MenuItem key={status} value={status}>
+                          {IdeaStatusLabels[status]}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Phân loại lao động</InputLabel>
+                    <Select
+                      name="laborType"
+                      value={formData.laborType || ''}
+                      onChange={handleSelectChange}
+                      label="Phân loại lao động"
+                    >
+                      <MenuItem value="">Chưa phân loại</MenuItem>
+                      <MenuItem value="Lao động trực tiếp">Lao động trực tiếp</MenuItem>
+                      <MenuItem value="Lao động gián tiếp">Lao động gián tiếp</MenuItem>
+                    </Select>
+                  </FormControl>
+                </Grid>
+                <Grid item xs={12}>
+                  <TextField
+                    name="note"
+                    label="Ghi chú"
+                    value={formData.note || ''}
+                    onChange={handleTextChange}
+                    fullWidth
+                    multiline
+                    rows={3}
+                    placeholder="Ghi chú thẩm định hoặc lưu ý xử lý..."
+                  />
+                </Grid>
+              </Grid>
             )}
 
-            {/* Tab 2: Nội dung ý tưởng */}
+            {/* Tab 1: Nội dung ý tưởng */}
             {activeTab === 1 && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, maxWidth: 800, mx: 'auto' }}>
-                <TextField
-                  name="idea"
-                  label="Ý tưởng"
-                  value={formData.idea}
-                  onChange={handleTextChange}
-                  required
-                  fullWidth
-                  multiline
-                  rows={5}
-                  sx={textFieldStyle}
-                />
-                <TextField
-                  name="solution"
-                  label="Thực trạng"
-                  value={formData.solution}
-                  onChange={handleTextChange}
-                  required
-                  fullWidth
-                  multiline
-                  rows={5}
-                  sx={textFieldStyle}
-                />
-                <TextField
-                  name="benefit"
-                  label="Giải pháp"
-                  value={formData.benefit}
-                  onChange={handleTextChange}
-                  required
-                  fullWidth
-                  multiline
-                  rows={5}
-                  sx={textFieldStyle}
-                />
-                <TextField
-                  name="benefitOutcome"
-                  label="Lợi ích mang lại"
-                  value={(formData as any).benefitOutcome || ''}
-                  onChange={handleTextChange}
-                  fullWidth
-                  multiline
-                  rows={4}
-                  sx={textFieldStyle}
-                />
-              </Box>
+              <Grid container spacing={2.25}>
+                <Grid item xs={12}>
+                  <TextField
+                    name="idea"
+                    label="Ý tưởng"
+                    value={formData.idea || ''}
+                    onChange={handleTextChange}
+                    required
+                    fullWidth
+                    multiline
+                    rows={4}
+                  />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                  <TextField
+                    name="solution"
+                    label="Thực trạng"
+                    value={formData.solution || ''}
+                    onChange={handleTextChange}
+                    fullWidth
+                    multiline
+                    rows={4}
+                  />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                  <TextField
+                    name="benefit"
+                    label="Giải pháp"
+                    value={formData.benefit || ''}
+                    onChange={handleTextChange}
+                    fullWidth
+                    multiline
+                    rows={4}
+                  />
+                </Grid>
+                <Grid item xs={12}>
+                  <TextField
+                    name="benefitOutcome"
+                    label="Lợi ích mang lại"
+                    value={(formData as any).benefitOutcome || ''}
+                    onChange={handleTextChange}
+                    fullWidth
+                    multiline
+                    rows={3}
+                  />
+                </Grid>
+              </Grid>
             )}
 
-            {/* Tab 3: Hình ảnh */}
+            {/* Tab 2: Hình ảnh */}
             {activeTab === 2 && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
-                  <Paper elevation={2} sx={cardStyle}>
-                    <Box sx={{ p: 2 }}>
-                      <Typography variant="subtitle1" fontWeight={600} gutterBottom color="primary">
-                        Hình ảnh trước cải tiến
-                      </Typography>
-                      <Button variant="outlined" component="label" fullWidth sx={{ mb: 1, borderRadius: '10px', py: 1.5 }}>
-                        Tải lên Hình ảnh Trước
-                        <input type="file" accept="image/*" hidden onChange={(e) => handleImageChange(e, 'beforeImage')} />
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2.5 }}>
+                {/* Trước cải tiến */}
+                <Paper
+                  variant="outlined"
+                  sx={{
+                    p: 2.25,
+                    borderRadius: '10px',
+                    borderColor: (formData as any).beforeImage ? '#93C5FD' : '#CBD5E1',
+                    borderStyle: (formData as any).beforeImage ? 'solid' : 'dashed',
+                    bgcolor: (formData as any).beforeImage ? '#FFFFFF' : '#F8FAFC',
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 0.5 }}>
+                    Hình ảnh trước cải tiến
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: '#64748B', mb: 1.5 }}>
+                    Ảnh hiện trạng (~800×600px, tối đa 15MB, tự động nén tối ưu)
+                  </Typography>
+                  <Button
+                    variant="outlined"
+                    component="label"
+                    size="small"
+                    startIcon={<CloudUploadOutlined fontSize="small" />}
+                    sx={{ mb: 1.5 }}
+                  >
+                    Tải lên Hình ảnh Trước
+                    <input
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={e => handleImageChange(e, 'beforeImage')}
+                    />
+                  </Button>
+                  {(formData as any).beforeImage && (
+                    <Box sx={{ mt: 'auto' }}>
+                      <img
+                        src={(formData as any).beforeImage}
+                        alt="Hình ảnh trước"
+                        onClick={() =>
+                          handleImageClick((formData as any).beforeImage, 'Hình ảnh trước cải tiến')
+                        }
+                        style={{
+                          width: '100%',
+                          height: '200px',
+                          objectFit: 'contain',
+                          borderRadius: '8px',
+                          border: '1px solid #E2E8F0',
+                          backgroundColor: '#F8FAFC',
+                          cursor: 'pointer',
+                        }}
+                      />
+                      <Button
+                        size="small"
+                        color="error"
+                        fullWidth
+                        sx={{ mt: 1 }}
+                        onClick={() => setFormData(prev => ({ ...prev, beforeImage: '' }))}
+                      >
+                        Xóa hình ảnh
                       </Button>
-                      <Typography variant="caption" display="block" color="text.secondary" sx={{ mb: 1 }}>
-                        Gợi ý: ảnh ngang ~800×600px, dung lượng nhỏ hơn 15MB (sẽ được tối ưu hóa tự động)
-                      </Typography>
-                      {(formData as any).beforeImage && (
-                        <Box sx={{ mt: 1 }}>
-                          <img
-                            src={(formData as any).beforeImage}
-                            alt="Hình ảnh trước"
-                            onClick={() => handleImageClick((formData as any).beforeImage, 'Hình ảnh trước cải tiến')}
-                            style={{
-                              width: '100%',
-                              height: 'auto',
-                              maxHeight: '250px',
-                              objectFit: 'contain',
-                              borderRadius: '12px',
-                              border: '1px solid #e0e0e0',
-                              cursor: 'pointer',
-                              transition: 'transform 0.2s, box-shadow 0.2s',
-                            }}
-                            onMouseEnter={(e) => {
-                              e.currentTarget.style.transform = 'scale(1.02)';
-                              e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.15)';
-                            }}
-                            onMouseLeave={(e) => {
-                              e.currentTarget.style.transform = 'scale(1)';
-                              e.currentTarget.style.boxShadow = 'none';
-                            }}
-                          />
-                          <Button
-                            size="small"
-                            color="error"
-                            fullWidth
-                            sx={{ mt: 1, borderRadius: '8px' }}
-                            onClick={() => setFormData(prev => ({ ...prev, beforeImage: '' }))}
-                          >
-                            Xóa hình ảnh
-                          </Button>
-                        </Box>
-                      )}
                     </Box>
-                  </Paper>
-                  <Paper elevation={2} sx={cardStyle}>
-                    <Box sx={{ p: 2 }}>
-                      <Typography variant="subtitle1" fontWeight={600} gutterBottom color="primary">
-                        Hình ảnh sau cải tiến
-                      </Typography>
-                      <Button variant="outlined" component="label" fullWidth sx={{ mb: 1, borderRadius: '10px', py: 1.5 }}>
-                        Tải lên Hình ảnh Sau
-                        <input type="file" accept="image/*" hidden onChange={(e) => handleImageChange(e, 'afterImage')} />
+                  )}
+                </Paper>
+
+                {/* Sau cải tiến */}
+                <Paper
+                  variant="outlined"
+                  sx={{
+                    p: 2.25,
+                    borderRadius: '10px',
+                    borderColor: (formData as any).afterImage ? '#6EE7B7' : '#CBD5E1',
+                    borderStyle: (formData as any).afterImage ? 'solid' : 'dashed',
+                    bgcolor: (formData as any).afterImage ? '#FFFFFF' : '#F8FAFC',
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 0.5 }}>
+                    Hình ảnh sau cải tiến
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: '#64748B', mb: 1.5 }}>
+                    Ảnh kết quả sau thực hiện (~800×600px, tối đa 15MB, tự động nén tối ưu)
+                  </Typography>
+                  <Button
+                    variant="outlined"
+                    component="label"
+                    size="small"
+                    startIcon={<CloudUploadOutlined fontSize="small" />}
+                    sx={{ mb: 1.5 }}
+                  >
+                    Tải lên Hình ảnh Sau
+                    <input
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={e => handleImageChange(e, 'afterImage')}
+                    />
+                  </Button>
+                  {(formData as any).afterImage && (
+                    <Box sx={{ mt: 'auto' }}>
+                      <img
+                        src={(formData as any).afterImage}
+                        alt="Hình ảnh sau"
+                        onClick={() =>
+                          handleImageClick((formData as any).afterImage, 'Hình ảnh sau cải tiến')
+                        }
+                        style={{
+                          width: '100%',
+                          height: '200px',
+                          objectFit: 'contain',
+                          borderRadius: '8px',
+                          border: '1px solid #E2E8F0',
+                          backgroundColor: '#F8FAFC',
+                          cursor: 'pointer',
+                        }}
+                      />
+                      <Button
+                        size="small"
+                        color="error"
+                        fullWidth
+                        sx={{ mt: 1 }}
+                        onClick={() => setFormData(prev => ({ ...prev, afterImage: '' }))}
+                      >
+                        Xóa hình ảnh
                       </Button>
-                      <Typography variant="caption" display="block" color="text.secondary" sx={{ mb: 1 }}>
-                        Gợi ý: ảnh ngang ~800×600px, dung lượng nhỏ hơn 15MB (sẽ được tối ưu hóa tự động)
-                      </Typography>
-                      {(formData as any).afterImage && (
-                        <Box sx={{ mt: 1 }}>
-                          <img
-                            src={(formData as any).afterImage}
-                            alt="Hình ảnh sau"
-                            onClick={() => handleImageClick((formData as any).afterImage, 'Hình ảnh sau cải tiến')}
-                            style={{
-                              width: '100%',
-                              height: 'auto',
-                              maxHeight: '250px',
-                              objectFit: 'contain',
-                              borderRadius: '12px',
-                              border: '1px solid #e0e0e0',
-                              cursor: 'pointer',
-                              transition: 'transform 0.2s, box-shadow 0.2s',
-                            }}
-                            onMouseEnter={(e) => {
-                              e.currentTarget.style.transform = 'scale(1.02)';
-                              e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.15)';
-                            }}
-                            onMouseLeave={(e) => {
-                              e.currentTarget.style.transform = 'scale(1)';
-                              e.currentTarget.style.boxShadow = 'none';
-                            }}
-                          />
-                          <Button
-                            size="small"
-                            color="error"
-                            fullWidth
-                            sx={{ mt: 1, borderRadius: '8px' }}
-                            onClick={() => setFormData(prev => ({ ...prev, afterImage: '' }))}
-                          >
-                            Xóa hình ảnh
-                          </Button>
-                        </Box>
-                      )}
                     </Box>
-                  </Paper>
-                </Box>
+                  )}
+                </Paper>
               </Box>
             )}
 
-            {/* Tab 4: Triển khai */}
+            {/* Tab 3: Triển khai */}
             {activeTab === 3 && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, maxWidth: 600, mx: 'auto' }}>
-                <FormControl fullWidth sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }}>
-                  <InputLabel>Phòng ban triển khai</InputLabel>
-                  <Select
-                    multiple
-                    name="implementationDepartment"
-                    value={
-                      (formData.implementationDepartment
-                        ? (formData.implementationDepartment as string)
+              <Grid container spacing={2.25}>
+                <Grid item xs={12}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Phòng ban triển khai</InputLabel>
+                    <Select
+                      multiple
+                      name="implementationDepartment"
+                      value={
+                        (formData.implementationDepartment
+                          ? (formData.implementationDepartment as string)
                             .split(',')
                             .map(s => s.trim())
                             .filter(Boolean)
-                        : []) as any
-                    }
-                    onChange={(e) => {
-                      const value = e.target.value as string[] | string;
-                      const valuesArray = Array.isArray(value) ? value : [value];
-                      const joined = valuesArray.join(', ');
-                      setFormData(prev => ({
-                        ...prev,
-                        implementationDepartment: joined
-                      }));
-                    }}
-                    renderValue={(selected) => {
-                      const list = (Array.isArray(selected) ? selected : [selected]) as string[];
-                      return (
-                        <Box sx={{ whiteSpace: 'normal', wordBreak: 'break-word', display: 'block' }}>
-                          {list.join(', ')}
-                        </Box>
-                      );
-                    }}
-                    sx={{
-                      '& .MuiSelect-select': {
-                        whiteSpace: 'normal',
-                        wordBreak: 'break-word',
-                        display: 'block',
-                        alignItems: 'flex-start'
+                          : []) as any
                       }
-                    }}
-                    label="Phòng ban triển khai"
-                  >
-                    <MenuItem value="">
-                      <em>Chọn phòng ban</em>
-                    </MenuItem>
-                    {getDepartmentOptions(
-                      (formData.implementationDepartment
-                        ? (formData.implementationDepartment as string)
+                      onChange={e => {
+                        const value = e.target.value as string[] | string;
+                        const valuesArray = (Array.isArray(value) ? value : [value]).filter(Boolean);
+                        setFormData(prev => ({
+                          ...prev,
+                          implementationDepartment: valuesArray.join(', '),
+                        }));
+                      }}
+                      renderValue={selected => {
+                        const list = (Array.isArray(selected) ? selected : [selected]) as string[];
+                        return (
+                          <Box sx={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>
+                            {list.join(', ')}
+                          </Box>
+                        );
+                      }}
+                      label="Phòng ban triển khai"
+                    >
+                      {getDepartmentOptions(
+                        (formData.implementationDepartment
+                          ? (formData.implementationDepartment as string)
                             .split(',')
-                            .map((s) => s.trim())
+                            .map(s => s.trim())
                             .filter(Boolean)
-                        : []) as string[]
-                    ).map((dept) => (
-                      <MenuItem
-                        key={dept}
-                        value={dept}
-                        disabled={isRetiredDepartment(dept)}
-                      >
-                        {dept}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-                <TextField
-                  name="implementationStatus"
-                  label="Trạng thái triển khai"
-                  value={(formData as any).implementationStatus || ''}
-                  onChange={handleTextChange}
-                  fullWidth
-                  multiline
-                  rows={2}
-                  sx={textFieldStyle}
-                />
-                <TextField
-                  name="expectedCompletionDate"
-                  label="Hạn dự kiến hoàn thành"
-                  type="date"
-                  value={(formData as any).expectedCompletionDate ? (() => {
-                    let date: Date;
-                    if ((formData as any).expectedCompletionDate instanceof Date) {
-                      date = new Date((formData as any).expectedCompletionDate);
-                    } else if (typeof (formData as any).expectedCompletionDate === 'string') {
-                      date = new Date((formData as any).expectedCompletionDate);
-                    } else {
-                      return '';
-                    }
-                    const year = date.getFullYear();
-                    const month = String(date.getMonth() + 1).padStart(2, '0');
-                    const day = String(date.getDate()).padStart(2, '0');
-                    return `${year}-${month}-${day}`;
-                  })() : ''}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    if (value) {
-                      const date = new Date(value);
-                      setFormData(prev => ({
-                        ...prev,
-                        expectedCompletionDate: date
-                      }));
-                    } else {
-                      setFormData(prev => ({
-                        ...prev,
-                        expectedCompletionDate: undefined
-                      }));
-                    }
-                  }}
-                  fullWidth
-                  InputLabelProps={{
-                    shrink: true,
-                  }}
-                  sx={textFieldStyle}
-                />
-                <TextField
-                  name="netReserveStatus"
-                  label="Trạng thái duy trì/mở rộng"
-                  value={(formData as any).netReserveStatus || ''}
-                  onChange={handleTextChange}
-                  fullWidth
-                  multiline
-                  rows={2}
-                  sx={textFieldStyle}
-                />
-                <TextField
-                  name="reasonNote"
-                  label="Ghi chú lý do (Dừng/Hủy)"
-                  value={(formData as any).reasonNote || ''}
-                  onChange={handleTextChange}
-                  fullWidth
-                  multiline
-                  rows={2}
-                  sx={textFieldStyle}
-                />
-              </Box>
-            )}
+                          : []) as string[]
+                      ).map(dept => (
+                        <MenuItem key={dept} value={dept} disabled={isRetiredDepartment(dept)}>
+                          {dept}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                </Grid>
 
-            {/* Tab 5: Khen thưởng */}
-            {activeTab === 4 && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, maxWidth: 500, mx: 'auto' }}>
-                {/* Tình trạng khen thưởng - Multi-select với giới hạn */}
-                <FormControl fullWidth sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }}>
-                  <InputLabel>Tình trạng khen thưởng</InputLabel>
-                  <Select
-                    multiple
-                    name="rewardStatuses"
-                    value={(formData.rewardStatuses || []).map((s: any) => s)}
-                    onChange={(e: any) => {
-                      const value = e.target.value;
-                      // Logic giới hạn: chỉ chọn được 1 trong mỗi nhóm (50k hoặc 20%)
-                      let newValue: string[] = [];
-
-                      if (Array.isArray(value)) {
-                        // Lọc các giá trị 50k
-                        const selected50k = value.filter((v: string) =>
-                          v === 'CHO_KHEN_THUONG_50K' || v === 'DA_KHEN_THUONG_50K'
-                        );
-                        // Lọc các giá trị 20%
-                        const selected20 = value.filter((v: string) =>
-                          v === 'CHO_KHEN_THUONG_20' || v === 'DA_KHEN_THUONG_20'
-                        );
-
-                        // Chỉ giữ lại tối đa 1 giá trị từ mỗi nhóm
-                        newValue = [...selected50k.slice(0, 1), ...selected20.slice(0, 1)];
+                <Grid item xs={12} sm={6}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Trạng thái triển khai</InputLabel>
+                    <Select
+                      name="implementationStatus"
+                      value={currentImplStatus}
+                      onChange={e =>
+                        setFormData(prev => ({
+                          ...prev,
+                          implementationStatus: e.target.value,
+                        }))
                       }
+                      label="Trạng thái triển khai"
+                    >
+                      <MenuItem value="">
+                        <em>Chưa đặt trạng thái</em>
+                      </MenuItem>
+                      {implOptions.map(opt => (
+                        <MenuItem key={opt} value={opt}>
+                          {opt}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                </Grid>
 
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    name="expectedCompletionDate"
+                    label="Hạn dự kiến hoàn thành"
+                    type="date"
+                    size="small"
+                    value={
+                      (formData as any).expectedCompletionDate
+                        ? (() => {
+                          const raw = (formData as any).expectedCompletionDate;
+                          const date = raw instanceof Date ? new Date(raw) : new Date(String(raw));
+                          if (Number.isNaN(date.getTime())) return '';
+                          const year = date.getFullYear();
+                          const month = String(date.getMonth() + 1).padStart(2, '0');
+                          const day = String(date.getDate()).padStart(2, '0');
+                          return `${year}-${month}-${day}`;
+                        })()
+                        : ''
+                    }
+                    onChange={e => {
+                      const value = e.target.value;
                       setFormData(prev => ({
                         ...prev,
-                        rewardStatuses: newValue as any
+                        expectedCompletionDate: value ? new Date(value) : undefined,
                       }));
                     }}
-                    label="Tình trạng khen thưởng"
-                    renderValue={(selected) => (
-                      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                        {((selected as string[]) || []).map((value) => (
-                          <Chip
-                            key={value}
-                            label={RewardStatusLabels[value as RewardStatus] || value}
-                            size="small"
-                            sx={{ height: 24 }}
-                          />
-                        ))}
-                      </Box>
-                    )}
-                  >
-                    {Object.values(RewardStatus).map((status) => (
-                      <MenuItem key={status} value={status}>
-                        {RewardStatusLabels[status]}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                  <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
-                    * Chỉ chọn được 1 trong nhóm 50.000đ và 1 trong nhóm 20%
-                  </Typography>
-                </FormControl>
-                <TextField
-                  name="benefitValue"
-                  label="Giá trị làm lợi (VND)"
-                  type="number"
-                  value={formData.benefitValue || 0}
-                  onChange={handleTextChange}
-                  fullWidth
-                  inputProps={{ min: 0, step: 1 }}
-                  helperText="Ví dụ: 5.000.000"
-                  sx={textFieldStyle}
-                />
-                <TextField
-                  name="rewardAmount"
-                  label="Tiền thưởng (VND)"
-                  type="number"
-                  value={formData.rewardAmount || 0}
-                  onChange={handleTextChange}
-                  fullWidth
-                  inputProps={{ min: 0, step: 1 }}
-                  helperText="Ví dụ: 1.000.000"
-                  sx={textFieldStyle}
-                />
-                <TextField
-                  name="rewardApprovalDate"
-                  label="Ngày duyệt khen thưởng"
-                  type="datetime-local"
-                  value={formData.rewardApprovalDate ? (() => {
-                    let date: Date;
-                    if (formData.rewardApprovalDate instanceof Date) {
-                      date = new Date(formData.rewardApprovalDate);
-                    } else if (typeof formData.rewardApprovalDate === 'string') {
-                      date = new Date(formData.rewardApprovalDate);
-                    } else {
-                      return '';
-                    }
+                    fullWidth
+                    InputLabelProps={{ shrink: true }}
+                  />
+                </Grid>
 
-                    // Format as datetime-local (YYYY-MM-DDTHH:mm)
-                    const year = date.getFullYear();
-                    const month = String(date.getMonth() + 1).padStart(2, '0');
-                    const day = String(date.getDate()).padStart(2, '0');
-                    const hours = String(date.getHours()).padStart(2, '0');
-                    const minutes = String(date.getMinutes()).padStart(2, '0');
-                    return `${year}-${month}-${day}T${hours}:${minutes}`;
-                  })() : ''}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    if (value) {
-                      // datetime-local input gives local time, convert to Date
-                      const date = new Date(value);
-                      setFormData(prev => ({
-                        ...prev,
-                        rewardApprovalDate: date
-                      }));
-                    } else {
-                      setFormData(prev => ({
-                        ...prev,
-                        rewardApprovalDate: undefined
-                      }));
-                    }
-                  }}
-                  fullWidth
-                  InputLabelProps={{
-                    shrink: true,
-                  }}
-                  sx={textFieldStyle}
-                />
-                <FormControl fullWidth sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }}>
-                  <InputLabel>Phương thức tính thưởng</InputLabel>
-                  <Select
-                    name="rewardCalculationMethod"
-                    value={formData.rewardCalculationMethod || ''}
-                    onChange={handleSelectChange}
-                    label="Phương thức tính thưởng"
-                  >
-                    <MenuItem value="">
-                      <em>Chọn phương thức (để trống)</em>
-                    </MenuItem>
-                    {Object.values(RewardCalculationMethod).map((method) => (
-                      <MenuItem key={method} value={method}>
-                        {RewardCalculationMethodLabels[method]}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              </Box>
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    name="netReserveStatus"
+                    label="Trạng thái duy trì/mở rộng"
+                    value={(formData as any).netReserveStatus || ''}
+                    onChange={handleTextChange}
+                    fullWidth
+                    multiline
+                    rows={2}
+                  />
+                </Grid>
+
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    name="reasonNote"
+                    label="Ghi chú lý do (Dừng/Hủy)"
+                    value={(formData as any).reasonNote || ''}
+                    onChange={handleTextChange}
+                    fullWidth
+                    multiline
+                    rows={2}
+                  />
+                </Grid>
+              </Grid>
             )}
 
-            {/* Tab 6: Bổ sung */}
+            {/* Tab 4: Khen thưởng */}
+            {activeTab === 4 && (
+              <Grid container spacing={2.25}>
+                <Grid item xs={12}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Tình trạng khen thưởng</InputLabel>
+                    <Select
+                      multiple
+                      name="rewardStatuses"
+                      value={(formData.rewardStatuses || []).map((s: any) => s)}
+                      onChange={(e: any) => {
+                        const value = e.target.value;
+                        let newValue: string[] = [];
+                        if (Array.isArray(value)) {
+                          const selected50k = value.filter(
+                            (v: string) =>
+                              v === 'CHO_KHEN_THUONG_50K' || v === 'DA_KHEN_THUONG_50K'
+                          );
+                          const selected20 = value.filter(
+                            (v: string) =>
+                              v === 'CHO_KHEN_THUONG_20' || v === 'DA_KHEN_THUONG_20'
+                          );
+                          newValue = [...selected50k.slice(-1), ...selected20.slice(-1)];
+                        }
+                        setFormData(prev => ({
+                          ...prev,
+                          rewardStatuses: newValue as any,
+                        }));
+                      }}
+                      label="Tình trạng khen thưởng"
+                      renderValue={selected => (
+                        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                          {((selected as string[]) || []).map(value => (
+                            <Chip
+                              key={value}
+                              label={RewardStatusLabels[value as RewardStatus] || value}
+                              size="small"
+                              sx={{ height: 22, fontWeight: 600, fontSize: '0.75rem' }}
+                            />
+                          ))}
+                        </Box>
+                      )}
+                    >
+                      {Object.values(RewardStatus).map(status => (
+                        <MenuItem key={status} value={status}>
+                          {RewardStatusLabels[status]}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                    <Typography variant="caption" sx={{ color: '#64748B', mt: 0.5 }}>
+                      Mỗi nhóm thưởng (50.000đ và 20% A3) chỉ áp dụng một trạng thái tại một thời điểm.
+                    </Typography>
+                  </FormControl>
+                </Grid>
+
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    name="benefitValue"
+                    label="Giá trị làm lợi (VND)"
+                    type="number"
+                    size="small"
+                    value={formData.benefitValue ?? 0}
+                    onChange={handleTextChange}
+                    fullWidth
+                    inputProps={{ min: 0, step: 1 }}
+                    helperText={formatVndHelper(formData.benefitValue, 'Ví dụ: 5.000.000')}
+                  />
+                </Grid>
+
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    name="rewardAmount"
+                    label="Tiền thưởng (VND)"
+                    type="number"
+                    size="small"
+                    value={formData.rewardAmount ?? 0}
+                    onChange={handleTextChange}
+                    fullWidth
+                    inputProps={{ min: 0, step: 1 }}
+                    helperText={formatVndHelper(formData.rewardAmount, 'Ví dụ: 1.000.000')}
+                  />
+                </Grid>
+
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    name="rewardApprovalDate"
+                    label="Ngày duyệt khen thưởng"
+                    type="datetime-local"
+                    size="small"
+                    value={
+                      formData.rewardApprovalDate
+                        ? (() => {
+                          const raw = formData.rewardApprovalDate;
+                          const date = raw instanceof Date ? new Date(raw) : new Date(String(raw));
+                          if (Number.isNaN(date.getTime())) return '';
+                          const year = date.getFullYear();
+                          const month = String(date.getMonth() + 1).padStart(2, '0');
+                          const day = String(date.getDate()).padStart(2, '0');
+                          const hours = String(date.getHours()).padStart(2, '0');
+                          const minutes = String(date.getMinutes()).padStart(2, '0');
+                          return `${year}-${month}-${day}T${hours}:${minutes}`;
+                        })()
+                        : ''
+                    }
+                    onChange={e => {
+                      const value = e.target.value;
+                      setFormData(prev => ({
+                        ...prev,
+                        rewardApprovalDate: value ? new Date(value) : undefined,
+                      }));
+                    }}
+                    fullWidth
+                    InputLabelProps={{ shrink: true }}
+                  />
+                </Grid>
+
+                <Grid item xs={12} sm={6}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Phương thức tính thưởng</InputLabel>
+                    <Select
+                      name="rewardCalculationMethod"
+                      value={formData.rewardCalculationMethod || ''}
+                      onChange={handleSelectChange}
+                      label="Phương thức tính thưởng"
+                    >
+                      <MenuItem value="">
+                        <em>Chọn phương thức (để trống)</em>
+                      </MenuItem>
+                      {Object.values(RewardCalculationMethod).map(method => (
+                        <MenuItem key={method} value={method}>
+                          {RewardCalculationMethodLabels[method]}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                </Grid>
+              </Grid>
+            )}
+
+            {/* Tab 5: Bổ sung */}
             {activeTab === 5 && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, maxWidth: 800, mx: 'auto' }}>
-                <TextField
-                  name="resourcesUsed"
-                  label="Nguồn lực sử dụng"
-                  value={(formData as any).resourcesUsed || ''}
-                  onChange={handleTextChange}
-                  fullWidth
-                  multiline
-                  rows={3}
-                  sx={textFieldStyle}
-                />
-                <TextField
-                  name="calculationDescription"
-                  label="Mô tả cách tính"
-                  value={(formData as any).calculationDescription || ''}
-                  onChange={handleTextChange}
-                  fullWidth
-                  multiline
-                  rows={3}
-                  sx={textFieldStyle}
-                />
-                <TextField
-                  name="scalingOpportunity"
-                  label="Cơ hội nhân rộng phát triển"
-                  value={(formData as any).scalingOpportunity || ''}
-                  onChange={handleTextChange}
-                  fullWidth
-                  multiline
-                  rows={3}
-                  sx={textFieldStyle}
-                />
-              </Box>
+              <Grid container spacing={2.25}>
+                <Grid item xs={12}>
+                  <TextField
+                    name="resourcesUsed"
+                    label="Nguồn lực sử dụng"
+                    value={(formData as any).resourcesUsed || ''}
+                    onChange={handleTextChange}
+                    fullWidth
+                    multiline
+                    rows={3}
+                  />
+                </Grid>
+                <Grid item xs={12}>
+                  <TextField
+                    name="calculationDescription"
+                    label="Mô tả cách tính"
+                    value={(formData as any).calculationDescription || ''}
+                    onChange={handleTextChange}
+                    fullWidth
+                    multiline
+                    rows={3}
+                  />
+                </Grid>
+                <Grid item xs={12}>
+                  <TextField
+                    name="scalingOpportunity"
+                    label="Cơ hội nhân rộng phát triển"
+                    value={(formData as any).scalingOpportunity || ''}
+                    onChange={handleTextChange}
+                    fullWidth
+                    multiline
+                    rows={3}
+                  />
+                </Grid>
+              </Grid>
             )}
           </Box>
 
-          {/* Action Buttons */}
-          <Box sx={{ p: 2, borderTop: 1, borderColor: 'divider', bgcolor: '#fafafa', display: 'flex', justifyContent: 'flex-end', gap: 2 }}>
+          {/* Sticky Footer */}
+          <Box
+            sx={{
+              px: 3,
+              py: 1.75,
+              borderTop: '1px solid #E2E8F0',
+              bgcolor: '#F8FAFC',
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: 1.5,
+            }}
+          >
             <Button
               onClick={onClose}
-              color="primary"
               variant="outlined"
-              sx={{ borderRadius: '10px', px: 3, textTransform: 'none', fontWeight: 500 }}
+              sx={{ color: '#475569', borderColor: '#CBD5E1', px: 2.5 }}
             >
               Hủy
             </Button>
-            <Button
-              type="submit"
-              variant="contained"
-              color="primary"
-              sx={{ borderRadius: '10px', px: 4, textTransform: 'none', fontWeight: 600, boxShadow: '0 4px 12px rgba(25, 118, 210, 0.3)' }}
-            >
+            <Button type="submit" variant="contained" color="primary" sx={{ px: 3 }}>
               {isEdit ? 'Cập nhật' : 'Thêm mới'}
             </Button>
           </Box>
         </DialogContent>
       </form>
+
       <ImageLightbox
         open={lightboxOpen}
         imageUrl={lightboxImage}
@@ -1057,4 +1095,4 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
   );
 };
 
-export default IdeaDialog; 
+export default IdeaDialog;

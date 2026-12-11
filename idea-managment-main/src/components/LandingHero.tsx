@@ -1,113 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React from 'react';
 import { Box, Typography, Button, Container, Grid } from '@mui/material';
-import {
-  Lightbulb,
-  TrendingUp,
-  EmojiEvents,
-  ArrowForward,
-} from '@mui/icons-material';
-import { COLORS } from '../theme/theme';
-
-// Counter animation hook
-function useCountUp(end: number, duration: number = 2000, start: boolean = true) {
-  const [count, setCount] = useState(0);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!start) return;
-    let startTime: number;
-    let animationFrame: number;
-
-    const animate = (timestamp: number) => {
-      if (!startTime) startTime = timestamp;
-      const progress = Math.min((timestamp - startTime) / duration, 1);
-      const eased = 1 - Math.pow(1 - progress, 3); // easeOutCubic
-      setCount(Math.floor(eased * end));
-      if (progress < 1) {
-        animationFrame = requestAnimationFrame(animate);
-      }
-    };
-
-    animationFrame = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(animationFrame);
-  }, [end, duration, start]);
-
-  return { count, ref };
-}
-
-interface StatCardProps {
-  icon: React.ReactNode;
-  value: number;
-  label: string;
-  suffix?: string;
-  color: string;
-  delay: number;
-}
-
-const StatCard: React.FC<StatCardProps> = ({ icon, value, label, suffix = '', color, delay }) => {
-  const { count } = useCountUp(value, 2000);
-
-  return (
-    <Box
-      className="animate-fadeInUp"
-      sx={{
-        animationDelay: `${delay}ms`,
-        opacity: 0,
-        textAlign: 'center',
-        p: { xs: 1.25, sm: 1.75 },
-        borderRadius: '16px',
-        backgroundColor: 'rgba(255, 255, 255, 0.08)',
-        backdropFilter: 'blur(10px)',
-        border: '1px solid rgba(255, 255, 255, 0.1)',
-        transition: 'all 0.3s ease',
-        '&:hover': {
-          backgroundColor: 'rgba(255, 255, 255, 0.12)',
-          transform: 'translateY(-4px)',
-          boxShadow: '0 12px 40px rgba(0,0,0,0.2)',
-        },
-      }}
-    >
-      <Box
-        sx={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: { xs: 34, sm: 40 },
-          height: { xs: 34, sm: 40 },
-          borderRadius: '12px',
-          backgroundColor: `${color}20`,
-          color: color,
-          mb: 1,
-        }}
-      >
-        {icon}
-      </Box>
-      <Typography
-        variant="h3"
-        sx={{
-          fontWeight: 800,
-          color: '#fff',
-          fontSize: { xs: '1.25rem', sm: '1.5rem', md: '1.7rem' },
-          lineHeight: 1.2,
-        }}
-      >
-        {count}
-        {suffix}
-      </Typography>
-      <Typography
-        variant="body2"
-        sx={{
-          color: COLORS.slate[400],
-          fontWeight: 500,
-          mt: 0.5,
-          fontSize: { xs: '0.75rem', sm: '0.875rem' },
-        }}
-      >
-        {label}
-      </Typography>
-    </Box>
-  );
-};
+import { ArrowDownward as ArrowDownwardIcon } from '@mui/icons-material';
 
 interface LandingHeroProps {
   onScrollToForm: () => void;
@@ -122,170 +15,157 @@ const LandingHero: React.FC<LandingHeroProps> = ({
   approvedIdeas = 0,
   rewardedIdeas = 0,
 }) => {
+  const metrics = [
+    { label: 'Đã tiếp nhận', value: totalIdeas, color: '#F8FAFC' },
+    { label: 'Đang triển khai', value: approvedIdeas, color: '#38BDF8' },
+    { label: 'Được khen thưởng', value: rewardedIdeas, color: '#34D399' },
+  ];
+
   return (
     <Box
       sx={{
-        position: 'relative',
-        background: `linear-gradient(135deg, ${COLORS.navy.main} 0%, ${COLORS.slate[800]} 40%, ${COLORS.blue[900]} 100%)`,
-        backgroundSize: '200% 200%',
-        animation: 'gradientShift 10s ease infinite',
-        color: '#fff',
-        overflow: 'hidden',
-        py: { xs: 3, sm: 4, md: 5 },
+        backgroundColor: '#0B1120',
+        backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px)',
+        backgroundSize: '20px 20px',
+        color: '#F8FAFC',
+        borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+        py: { xs: 2.5, sm: 3.5, md: 4.25 },
       }}
     >
-      {/* Background decorative blobs */}
-      <Box
-        sx={{
-          position: 'absolute',
-          top: '10%',
-          left: '5%',
-          width: 300,
-          height: 300,
-          borderRadius: '50%',
-          background: `radial-gradient(circle, ${COLORS.blue[500]}15 0%, transparent 70%)`,
-          animation: 'float 6s ease-in-out infinite',
-        }}
-      />
-      <Box
-        sx={{
-          position: 'absolute',
-          bottom: '5%',
-          right: '10%',
-          width: 400,
-          height: 400,
-          borderRadius: '50%',
-          background: `radial-gradient(circle, ${COLORS.blue[400]}10 0%, transparent 70%)`,
-          animation: 'float 8s ease-in-out infinite',
-          animationDelay: '2s',
-        }}
-      />
-
-      <Container maxWidth="lg" sx={{ position: 'relative', zIndex: 1, px: { xs: 2, sm: 3 } }}>
-        <Grid container spacing={{ xs: 3, md: 4 }} alignItems="center">
+      <Container maxWidth="lg" sx={{ px: { xs: 2, sm: 3 } }}>
+        <Grid container spacing={{ xs: 2, md: 4 }} alignItems="center">
           <Grid item xs={12} md={7}>
-            <Box className="animate-fadeInUp" sx={{ opacity: 0 }}>
-              {/* Badge */}
+            <Box>
               <Box
                 sx={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 1,
-                  px: 1.75,
-                  py: 0.5,
-                  borderRadius: '20px',
-                  backgroundColor: 'rgba(59, 130, 246, 0.15)',
-                  border: '1px solid rgba(59, 130, 246, 0.3)',
-                  mb: { xs: 1.5, sm: 2 },
+                  gap: 0.75,
+                  px: 1.25,
+                  py: 0.375,
+                  borderRadius: '6px',
+                  backgroundColor: 'rgba(37, 99, 235, 0.16)',
+                  border: '1px solid rgba(96, 165, 250, 0.28)',
+                  mb: 1.25,
                 }}
               >
-                <Lightbulb sx={{ fontSize: 14, color: COLORS.blue[400] }} />
+                <Box
+                  component="span"
+                  sx={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    backgroundColor: '#3B82F6',
+                  }}
+                />
                 <Typography
                   variant="caption"
                   sx={{
-                    color: COLORS.blue[300],
-                    fontWeight: 600,
-                    letterSpacing: '0.05em',
-                    textTransform: 'uppercase',
-                    fontSize: { xs: '0.65rem', sm: '0.7rem' },
+                    color: '#93C5FD',
+                    fontWeight: 500,
+                    fontSize: '0.75rem',
+                    lineHeight: 1.2,
                   }}
                 >
-                  Cổng sáng kiến VICO
+                  Chương trình Cải tiến Liên tục VICO
                 </Typography>
               </Box>
 
               <Typography
-                variant="h1"
+                component="h1"
                 sx={{
-                  fontWeight: 900,
-                  fontSize: { xs: '1.65rem', sm: '2rem', md: '2.4rem' },
-                  lineHeight: 1.2,
-                  mb: { xs: 1.25, sm: 1.75 },
-                  background: 'linear-gradient(135deg, #ffffff 0%, #e2e8f0 50%, #93c5fd 100%)',
-                  WebkitBackgroundClip: 'text',
-                  WebkitTextFillColor: 'transparent',
+                  fontWeight: 600,
+                  fontSize: { xs: '1.375rem', sm: '1.75rem', md: '2.05rem' },
+                  lineHeight: 1.25,
+                  letterSpacing: '-0.02em',
+                  color: '#F8FAFC',
+                  mb: 1,
                 }}
               >
-                Sáng tạo không giới hạn,
-                <br />
-                Cải tiến không ngừng
+                Đóng góp sáng kiến, cải tiến công việc mỗi ngày
               </Typography>
 
               <Typography
-                variant="body1"
+                variant="body2"
                 sx={{
-                  color: COLORS.slate[400],
-                  fontSize: { xs: '0.9rem', sm: '1rem', md: '1.1rem' },
-                  lineHeight: 1.7,
-                  mb: { xs: 2.5, sm: 3 },
+                  color: '#CBD5E1',
+                  fontSize: { xs: '0.84375rem', sm: '0.9375rem' },
+                  lineHeight: 1.55,
                   maxWidth: 520,
+                  mb: { xs: 0, sm: 2 },
                 }}
               >
-                Gửi ý tưởng cải tiến dễ dàng ngay trên điện thoại và nhận mã xác nhận
-                riêng chỉ trong khoảng hai phút.
+                Gửi đề xuất trực tiếp trên điện thoại trong 2 phút và nhận mã số theo dõi tiến độ xét duyệt, khen thưởng minh bạch.
               </Typography>
 
-              <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
+              <Box sx={{ display: { xs: 'none', sm: 'flex' }, gap: 1.5 }}>
                 <Button
                   variant="contained"
-                  size="large"
-                  fullWidth
-                  endIcon={<ArrowForward />}
+                  size="small"
+                  endIcon={<ArrowDownwardIcon sx={{ fontSize: 16 }} />}
                   onClick={onScrollToForm}
                   sx={{
-                    width: { xs: '100%', sm: 'auto' },
-                    px: 4,
-                    py: 1.5,
-                    fontSize: '1rem',
-                    fontWeight: 700,
-                    borderRadius: '12px',
-                    background: `linear-gradient(135deg, ${COLORS.blue[500]} 0%, ${COLORS.blue[600]} 100%)`,
-                    boxShadow: `0 4px 20px ${COLORS.blue[500]}40`,
-                    '&:hover': {
-                      background: `linear-gradient(135deg, ${COLORS.blue[400]} 0%, ${COLORS.blue[500]} 100%)`,
-                      boxShadow: `0 8px 30px ${COLORS.blue[500]}50`,
-                    },
-                    transition: 'all 0.3s ease',
+                    height: 36,
+                    px: 2,
+                    borderRadius: '8px',
+                    backgroundColor: '#1D4ED8',
+                    fontWeight: 500,
+                    fontSize: '0.84375rem',
+                    '&:hover': { backgroundColor: '#1E40AF' },
                   }}
                 >
-                  🚀 Gửi ý tưởng ngay
+                  Bắt đầu gửi đề xuất
                 </Button>
               </Box>
             </Box>
           </Grid>
 
-          {/* Stats Cards */}
           <Grid item xs={12} md={5}>
-            <Grid container spacing={{ xs: 1.5, sm: 2 }}>
-              <Grid item xs={4}>
-                <StatCard
-                  icon={<Lightbulb />}
-                  value={totalIdeas}
-                  label="Ý tưởng đã gửi"
-                  color={COLORS.blue[400]}
-                  delay={200}
-                />
-              </Grid>
-              <Grid item xs={4}>
-                <StatCard
-                  icon={<TrendingUp />}
-                  value={approvedIdeas}
-                  label="Đã triển khai"
-                  color={COLORS.emerald[400]}
-                  delay={400}
-                />
-              </Grid>
-              <Grid item xs={4}>
-                <StatCard
-                  icon={<EmojiEvents />}
-                  value={rewardedIdeas}
-                  label="Được khen thưởng"
-                  suffix=""
-                  color={COLORS.amber[400]}
-                  delay={600}
-                />
-              </Grid>
-            </Grid>
+            <Box
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, 1fr)',
+                backgroundColor: '#131C31',
+                border: '1px solid rgba(255, 255, 255, 0.09)',
+                borderRadius: '10px',
+                overflow: 'hidden',
+              }}
+            >
+              {metrics.map((m, idx) => (
+                <Box
+                  key={m.label}
+                  sx={{
+                    px: { xs: 1.25, sm: 2 },
+                    py: { xs: 1.25, sm: 1.75 },
+                    borderRight: idx < metrics.length - 1 ? '1px solid rgba(255, 255, 255, 0.08)' : 'none',
+                  }}
+                >
+                  <Typography
+                    sx={{
+                      fontSize: { xs: '1.1875rem', sm: '1.4375rem' },
+                      fontWeight: 600,
+                      color: m.color,
+                      lineHeight: 1.2,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {m.value.toLocaleString('vi-VN')}
+                  </Typography>
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      display: 'block',
+                      color: '#94A3B8',
+                      fontSize: { xs: '0.6875rem', sm: '0.75rem' },
+                      mt: 0.25,
+                      lineHeight: 1.3,
+                    }}
+                  >
+                    {m.label}
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
           </Grid>
         </Grid>
       </Container>

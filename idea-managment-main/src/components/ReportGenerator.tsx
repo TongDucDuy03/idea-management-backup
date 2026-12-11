@@ -14,607 +14,547 @@ import {
   MenuItem,
   Alert,
   CircularProgress,
-  Card,
-  Grid,
-  Chip
+  IconButton,
 } from '@mui/material';
-import { FileDownload as FileDownloadIcon, PictureAsPdf as PdfIcon } from '@mui/icons-material';
-import { Idea } from '../types';
+import {
+  FileDownload as FileDownloadIcon,
+  PictureAsPdfOutlined as PdfIcon,
+  Close as CloseIcon,
+} from '@mui/icons-material';
+import { Idea, IdeaStatus, IdeaStatusLabels } from '../types';
+import { parseCleanIdeaPreview } from '../utils/ideaTextParser';
+import {
+  computeSuccessRate,
+  filterIdeasByVnCriteria,
+  isApprovedForImplementation,
+  isFailedOutcome,
+  isInOrPastImplementation,
+  isSuccessfulOutcome,
+  normalizeProposerName,
+} from '../utils/statisticsMetrics';
 
 interface ReportGeneratorProps {
   ideas: Idea[];
   timeRange: string;
   departmentFilter: string;
+  dateFrom?: string;
+  dateTo?: string;
 }
 
-const ReportGenerator: React.FC<ReportGeneratorProps> = ({ 
-  ideas, 
-  timeRange, 
-  departmentFilter 
+const ReportGenerator: React.FC<ReportGeneratorProps> = ({
+  ideas,
+  timeRange,
+  departmentFilter,
+  dateFrom,
+  dateTo,
 }) => {
   const [open, setOpen] = useState(false);
   const [reportType, setReportType] = useState('summary');
   const [generating, setGenerating] = useState(false);
 
-  const getTimeRangeLabel = (range: string) => {
-    switch (range) {
-      case 'week': return '7 ngày qua';
-      case 'month': return '30 ngày qua';
-      case 'quarter': return '3 tháng qua';
-      case 'year': return '1 năm qua';
-      default: return 'Tất cả';
+  const getTimeRangeLabel = () => {
+    if (dateFrom || dateTo) {
+      const fromText = dateFrom ? new Date(dateFrom).toLocaleDateString('vi-VN') : 'Từ đầu';
+      const toText = dateTo ? new Date(dateTo).toLocaleDateString('vi-VN') : 'Hiện tại';
+      return `${fromText} – ${toText}`;
+    }
+    switch (timeRange) {
+      case 'week':
+        return '7 ngày qua';
+      case 'month':
+        return '30 ngày qua';
+      case 'quarter':
+        return '3 tháng qua';
+      case 'year':
+        return '1 năm qua';
+      default:
+        return 'Tất cả thời gian';
     }
   };
 
-  const getStatusLabel = (status: string) => {
-    return status; // Trả về trạng thái trực tiếp vì đã là tiếng Việt
-  };
-
-  // Filter data based on time range and department
-  const getFilteredIdeas = () => {
-    let filtered = [...ideas];
-
-    // Filter by time range
-    const now = new Date();
-    if (timeRange === 'week') {
-      const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      filtered = filtered.filter(idea => new Date(idea.submissionDate) >= weekAgo);
-    } else if (timeRange === 'month') {
-      const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-      filtered = filtered.filter(idea => new Date(idea.submissionDate) >= monthAgo);
-    } else if (timeRange === 'quarter') {
-      const quarterAgo = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
-      filtered = filtered.filter(idea => new Date(idea.submissionDate) >= quarterAgo);
-    } else if (timeRange === 'year') {
-      const yearAgo = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
-      filtered = filtered.filter(idea => new Date(idea.submissionDate) >= yearAgo);
-    }
-
-    // Filter by department
-    if (departmentFilter !== 'all') {
-      filtered = filtered.filter(idea => idea.department === departmentFilter);
-    }
-
-    return filtered;
-  };
-
-  const filteredIdeas = getFilteredIdeas();
-
-  // Calculate statistics
-  const totalIdeas = filteredIdeas.length;
-  const newIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Đề xuất mới').length;
-  const reviewingIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Xem xét').length;
-  const approvedIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Phê duyệt').length;
-  const feedbackIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Phản hồi phê duyệt').length;
-  const implementingIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Đang triển khai').length;
-  const a3Ideas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Lập báo cáo A3').length;
-  const rewardApprovedIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Phê duyệt khen thưởng').length;
-  const rewardedIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Đã khen thưởng').length;
-  const failedIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Không đạt').length;
-  const approvalRate = totalIdeas > 0 ? ((approvedIdeas / totalIdeas) * 100).toFixed(1) : '0';
-
-  // Implementation-based statistics
-  const isImplemented = (status?: string) => status === 'Đang triển khai' || status === 'Lập báo cáo A3' || status === 'Phê duyệt khen thưởng' || status === 'Đã khen thưởng';
-  const isSuccessful = (status?: string) => status === 'Lập báo cáo A3' || status === 'Phê duyệt khen thưởng' || status === 'Đã khen thưởng';
-  const implementedCount = filteredIdeas.filter(idea => isImplemented((idea as any).implementationStatus)).length;
-  // Success rate per new definition: (A3 + Phê duyệt khen thưởng + Đã khen thưởng) / (A3 + Phê duyệt khen thưởng + Đã khen thưởng + Không đạt)
-  const successNumerator = filteredIdeas.filter(i => isSuccessful((i as any).implementationStatus)).length;
-  const failedCount = filteredIdeas.filter(i => (i as any).implementationStatus === 'Không đạt').length;
-  const successDenominator = successNumerator + failedCount;
-  const implementationSuccessRate = successDenominator > 0 ? ((successNumerator / successDenominator) * 100).toFixed(1) : '0';
-
-  // Value-based statistics
-  const totalBenefitValue = filteredIdeas.reduce((sum, idea) => sum + ((idea as any).benefitValue || 0), 0);
-  const totalRewardAmount = filteredIdeas.reduce((sum, idea) => sum + ((idea as any).rewardAmount || 0), 0);
-
-  // Department statistics
-  const departmentStats = filteredIdeas.reduce((acc, idea) => {
-    acc[idea.department] = (acc[idea.department] || 0) + 1;
-    return acc;
-  }, {} as Record<string, number>);
-
-  const topDepartments = Object.entries(departmentStats)
-    .sort(([,a], [,b]) => b - a)
-    .slice(0, 10);
-
-  // Department implementation statistics
-  const departmentImplementationStats = filteredIdeas.reduce((acc, idea) => {
-    const dept = idea.department || 'Khác';
-    if (!acc[dept]) {
-      acc[dept] = {
-        total: 0,
-        implemented: 0,
-        successful: 0,
-        successRate: 0,
-        benefitValue: 0,
-        rewardAmount: 0
-      };
-    }
-    acc[dept].total++;
-    if (isImplemented((idea as any).implementationStatus)) acc[dept].implemented++;
-    if (isSuccessful((idea as any).implementationStatus)) acc[dept].successful++;
-    acc[dept].benefitValue += (idea as any).benefitValue || 0;
-    acc[dept].rewardAmount += (idea as any).rewardAmount || 0;
-    return acc;
-  }, {} as Record<string, { total: number; implemented: number; successful: number; successRate: number; benefitValue: number; rewardAmount: number }>);
-
-  // Calculate success rates
-  Object.keys(departmentImplementationStats).forEach(dept => {
-    const deptData = departmentImplementationStats[dept];
-    deptData.successRate = deptData.total > 0 ? (deptData.successful / deptData.total) * 100 : 0;
+  const filteredIdeas = filterIdeasByVnCriteria(ideas, {
+    dateFrom,
+    dateTo,
+    timeRange,
+    departmentFilter,
+    dateField: 'submissionDate',
   });
 
-  // Top departments by benefit value and reward amount
+  const totalIdeas = filteredIdeas.length;
+  const newIdeas = filteredIdeas.filter(
+    idea =>
+      idea.status === IdeaStatus.DE_NGHI_MOI ||
+      (idea as any).implementationStatus === 'Đề xuất mới'
+  ).length;
+  const approvedIdeas = filteredIdeas.filter(isApprovedForImplementation).length;
+  const failedIdeas = filteredIdeas.filter(isFailedOutcome).length;
+  const approvalRate = totalIdeas > 0 ? ((approvedIdeas / totalIdeas) * 100).toFixed(1) : '0.0';
+
+  const implementedCount = filteredIdeas.filter(isInOrPastImplementation).length;
+  const implementationSuccessRate = computeSuccessRate(filteredIdeas).toFixed(1);
+
+  const totalBenefitValue = filteredIdeas.reduce(
+    (sum, idea) => sum + (Number((idea as any).benefitValue) || 0),
+    0
+  );
+  const totalRewardAmount = filteredIdeas.reduce(
+    (sum, idea) => sum + (Number((idea as any).rewardAmount) || 0),
+    0
+  );
+
+  const departmentImplementationStats = filteredIdeas.reduce(
+    (acc, idea) => {
+      const dept = idea.department || 'Khác';
+      if (!acc[dept]) {
+        acc[dept] = {
+          total: 0,
+          implemented: 0,
+          successful: 0,
+          successRate: 0,
+          benefitValue: 0,
+          rewardAmount: 0,
+        };
+      }
+      acc[dept].total++;
+      if (isInOrPastImplementation(idea)) acc[dept].implemented++;
+      if (isSuccessfulOutcome(idea)) acc[dept].successful++;
+      acc[dept].benefitValue += Number((idea as any).benefitValue) || 0;
+      acc[dept].rewardAmount += Number((idea as any).rewardAmount) || 0;
+      return acc;
+    },
+    {} as Record<
+      string,
+      {
+        total: number;
+        implemented: number;
+        successful: number;
+        successRate: number;
+        benefitValue: number;
+        rewardAmount: number;
+      }
+    >
+  );
+
+  Object.keys(departmentImplementationStats).forEach(dept => {
+    const deptIdeas = filteredIdeas.filter(i => (i.department || 'Khác') === dept);
+    departmentImplementationStats[dept].successRate = computeSuccessRate(deptIdeas);
+  });
+
   const topDeptByBenefit = Object.entries(departmentImplementationStats)
-    .sort(([,a], [,b]) => b.benefitValue - a.benefitValue)
-    .slice(0, 5);
-  
-  const topDeptByReward = Object.entries(departmentImplementationStats)
-    .sort(([,a], [,b]) => b.rewardAmount - a.rewardAmount)
+    .filter(([, stats]) => stats.benefitValue > 0)
+    .sort(([, a], [, b]) => b.benefitValue - a.benefitValue)
     .slice(0, 5);
 
-  // Top users by reward amount
-  const userRewardStats = filteredIdeas.reduce((acc, idea) => {
-    const user = idea.fullName || 'Không rõ';
-    if (!acc[user]) {
-      acc[user] = {
-        name: user,
-        department: idea.department || 'Khác',
-        totalReward: 0,
-        totalBenefit: 0,
-        ideaCount: 0
-      };
-    }
-    acc[user].totalReward += (idea as any).rewardAmount || 0;
-    acc[user].totalBenefit += (idea as any).benefitValue || 0;
-    acc[user].ideaCount++;
-    return acc;
-  }, {} as Record<string, { name: string; department: string; totalReward: number; totalBenefit: number; ideaCount: number }>);
+  const topDeptByReward = Object.entries(departmentImplementationStats)
+    .filter(([, stats]) => stats.rewardAmount > 0)
+    .sort(([, a], [, b]) => b.rewardAmount - a.rewardAmount)
+    .slice(0, 5);
+
+  const userRewardStats = filteredIdeas.reduce(
+    (acc, idea) => {
+      const user = normalizeProposerName(idea.fullName);
+      if (!acc[user]) {
+        acc[user] = {
+          name: user,
+          department: idea.department || 'Khác',
+          totalReward: 0,
+          totalBenefit: 0,
+          ideaCount: 0,
+        };
+      }
+      acc[user].totalReward += Number((idea as any).rewardAmount) || 0;
+      acc[user].totalBenefit += Number((idea as any).benefitValue) || 0;
+      acc[user].ideaCount++;
+      return acc;
+    },
+    {} as Record<
+      string,
+      {
+        name: string;
+        department: string;
+        totalReward: number;
+        totalBenefit: number;
+        ideaCount: number;
+      }
+    >
+  );
 
   const topUsersByReward = Object.values(userRewardStats)
-    .sort((a, b) => b.totalReward - a.totalReward)
+    .filter(u => u.totalReward > 0 || u.ideaCount > 0)
+    .sort((a, b) => b.totalReward - a.totalReward || b.ideaCount - a.ideaCount)
     .slice(0, 5);
 
-  // Generate HTML content for PDF
-  const generateHTMLContent = () => {
-    const htmlContent = `
-      <div style="font-family: Arial, sans-serif; padding: 20px; line-height: 1.5; color: #333;">
-        <div style="text-align: center; margin-bottom: 30px;">
-          <h1 style="font-size: 20px; font-weight: bold; margin: 0; color: #2c5aa0;">BÁO CÁO THỐNG KÊ Ý TƯỞNG CẢI TIẾN</h1>
-        </div>
-        
-        <div style="margin-bottom: 20px; font-size: 12px;">
-          <p><strong>Ngày tạo báo cáo:</strong> ${new Date().toLocaleDateString('vi-VN')}</p>
-          <p><strong>Khoảng thời gian:</strong> ${getTimeRangeLabel(timeRange)}</p>
-          <p><strong>Phòng ban:</strong> ${escapeHtml(departmentFilter === 'all' ? 'Tất cả' : departmentFilter)}</p>
-        </div>
+  /** Tạo từng khối HTML độc lập để khi ghép vào trang A4 không bao giờ cắt đôi dòng chữ hoặc card giữa 2 trang. */
+  const buildPdfBlocks = (): string[] => {
+    const blocks: string[] = [];
 
-        <div style="margin-bottom: 25px;">
-          <h2 style="font-size: 16px; font-weight: bold; color: #2c5aa0; margin-bottom: 10px;">TỔNG QUAN THỐNG KÊ</h2>
-          <div style="font-size: 12px;">
-            <p>• Tổng số ý tưởng: <strong>${totalIdeas}</strong></p>
-            <p>• Ý tưởng đã triển khai: <strong>${implementedCount}</strong></p>
-            <p>• Tỷ lệ triển khai thành công: <strong>${implementationSuccessRate}%</strong></p>
-            <p>• Đề xuất mới: <strong>${newIdeas}</strong></p>
-            <p>• Không đạt: <strong>${failedIdeas}</strong></p>
-            <p>• Tỷ lệ phê duyệt: <strong>${approvalRate}%</strong></p>
-          </div>
+    blocks.push(`
+      <div style="font-family: Arial, sans-serif; color: #0f172a; padding-bottom: 12px;">
+        <div style="border-bottom: 2px solid #1d4ed8; padding-bottom: 10px; margin-bottom: 16px;">
+          <div style="font-size: 11px; font-weight: bold; color: #64748b;">CÔNG TY TNHH THẮNG LỢI (VICO)</div>
+          <h1 style="font-size: 20px; font-weight: bold; margin: 4px 0 0; color: #0f172a;">BÁO CÁO THỐNG KÊ Ý TƯỞNG CẢI TIẾN KAIZEN</h1>
         </div>
-
-        <div style="margin-bottom: 25px;">
-          <h2 style="font-size: 16px; font-weight: bold; color: #2c5aa0; margin-bottom: 10px;">THỐNG KÊ GIÁ TRỊ</h2>
-          <div style="font-size: 12px;">
-            <p>• Tổng giá trị làm lợi: <strong>${(totalBenefitValue / 1000000).toFixed(1)}M VNĐ</strong></p>
-            <p>• Tổng tiền thưởng: <strong>${(totalRewardAmount / 1000000).toFixed(1)}M VNĐ</strong></p>
-          </div>
+        <div style="margin-bottom: 16px; font-size: 12px; background: #f8fafc; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 6px;">
+          <p style="margin: 2px 0;"><strong>Ngày xuất báo cáo:</strong> ${new Date().toLocaleDateString('vi-VN')}</p>
+          <p style="margin: 2px 0;"><strong>Kỳ thống kê:</strong> ${escapeHtml(getTimeRangeLabel())}</p>
+          <p style="margin: 2px 0;"><strong>Đơn vị lọc:</strong> ${escapeHtml(departmentFilter === 'all' ? 'Toàn công ty' : departmentFilter)}</p>
         </div>
-
-        ${topDepartments.length > 0 ? `
-        <div style="margin-bottom: 25px;">
-          <h2 style="font-size: 16px; font-weight: bold; color: #2c5aa0; margin-bottom: 10px;">THỐNG KÊ THEO PHÒNG BAN</h2>
-          <div style="font-size: 12px;">
-            ${topDepartments.map(([dept, count], index) => 
-              `<p>${index + 1}. ${escapeHtml(dept)}: <strong>${count} ý tưởng</strong></p>`
-            ).join('')}
-          </div>
+        <h2 style="font-size: 15px; font-weight: bold; color: #1d4ed8; margin: 0 0 8px;">1. TỔNG QUAN VẬN HÀNH &amp; GIÁ TRỊ</h2>
+        <div style="font-size: 12px; line-height: 1.6;">
+          <p style="margin: 3px 0;">• Tổng số ý tưởng ghi nhận: <strong>${totalIdeas}</strong></p>
+          <p style="margin: 3px 0;">• Ý tưởng được duyệt triển khai (lũy kế): <strong>${approvedIdeas}</strong> &nbsp;|&nbsp; Tỷ lệ phê duyệt: <strong>${approvalRate}%</strong></p>
+          <p style="margin: 3px 0;">• Đang / đã triển khai: <strong>${implementedCount}</strong> &nbsp;|&nbsp; Tỷ lệ triển khai thành công: <strong>${implementationSuccessRate}%</strong></p>
+          <p style="margin: 3px 0;">• Đề xuất mới chờ xét: <strong>${newIdeas}</strong> &nbsp;|&nbsp; Không đạt: <strong>${failedIdeas}</strong></p>
+          <p style="margin: 3px 0;">• Tổng giá trị làm lợi: <strong>${totalBenefitValue.toLocaleString('vi-VN')} VNĐ</strong></p>
+          <p style="margin: 3px 0;">• Tổng kinh phí thưởng: <strong>${totalRewardAmount.toLocaleString('vi-VN')} VNĐ</strong></p>
         </div>
-        ` : ''}
-
-        ${Object.keys(departmentImplementationStats).length > 0 ? `
-        <div style="margin-bottom: 25px;">
-          <h2 style="font-size: 16px; font-weight: bold; color: #2c5aa0; margin-bottom: 10px;">THỐNG KÊ TRIỂN KHAI THEO PHÒNG BAN</h2>
-          <div style="font-size: 11px;">
-            ${Object.entries(departmentImplementationStats).map(([dept, stats]) => `
-              <div style="margin-bottom: 12px; padding: 8px; background-color: #f8f9fa; border-left: 3px solid #2c5aa0;">
-                <p style="font-weight: bold; margin: 0;">${escapeHtml(dept)}:</p>
-                <p style="margin: 2px 0;">• Tổng: ${stats.total} | Triển khai: ${stats.implemented} | Thành công: ${stats.successful}</p>
-                <p style="margin: 2px 0;">• Tỷ lệ thành công: ${stats.successRate.toFixed(1)}%</p>
-                <p style="margin: 2px 0;">• Giá trị làm lợi: ${(stats.benefitValue / 1000000).toFixed(1)}M VNĐ</p>
-                <p style="margin: 2px 0;">• Tiền thưởng: ${(stats.rewardAmount / 1000000).toFixed(1)}M VNĐ</p>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-        ` : ''}
-
-        ${topDeptByBenefit.length > 0 ? `
-        <div style="margin-bottom: 25px;">
-          <h2 style="font-size: 16px; font-weight: bold; color: #2c5aa0; margin-bottom: 10px;">TOP PHÒNG BAN CÓ GIÁ TRỊ LÀM LỢI CAO NHẤT</h2>
-          <div style="font-size: 12px;">
-            ${topDeptByBenefit.map(([dept, stats], index) => 
-              `<p>${index + 1}. ${escapeHtml(dept)}: <strong>${(stats.benefitValue / 1000000).toFixed(1)}M VNĐ</strong></p>`
-            ).join('')}
-          </div>
-        </div>
-        ` : ''}
-
-        ${topDeptByReward.length > 0 ? `
-        <div style="margin-bottom: 25px;">
-          <h2 style="font-size: 16px; font-weight: bold; color: #2c5aa0; margin-bottom: 10px;">TOP PHÒNG BAN CÓ TIỀN THƯỞNG CAO NHẤT</h2>
-          <div style="font-size: 12px;">
-            ${topDeptByReward.map(([dept, stats], index) => 
-              `<p>${index + 1}. ${escapeHtml(dept)}: <strong>${(stats.rewardAmount / 1000000).toFixed(1)}M VNĐ</strong></p>`
-            ).join('')}
-          </div>
-        </div>
-        ` : ''}
-
-        ${topUsersByReward.length > 0 ? `
-        <div style="margin-bottom: 25px;">
-          <h2 style="font-size: 16px; font-weight: bold; color: #2c5aa0; margin-bottom: 10px;">TOP CÁ NHÂN CÓ TIỀN THƯỞNG CAO NHẤT</h2>
-          <div style="font-size: 12px;">
-            ${topUsersByReward.map((user, index) => `
-              <div style="margin-bottom: 10px; padding: 8px; background-color: #f0f7ff; border-radius: 4px;">
-                <p style="margin: 0; font-weight: bold;">${index + 1}. ${escapeHtml(user.name)} (${escapeHtml(user.department)}): ${(user.totalReward / 1000000).toFixed(1)}M VNĐ</p>
-                <p style="margin: 2px 0; font-size: 10px;">Số ý tưởng: ${user.ideaCount} | Giá trị làm lợi: ${(user.totalBenefit / 1000000).toFixed(1)}M VNĐ</p>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-        ` : ''}
-
-        ${reportType === 'detailed' ? `
-        <div style="margin-bottom: 25px; page-break-before: always;">
-          <h2 style="font-size: 16px; font-weight: bold; color: #2c5aa0; margin-bottom: 10px;">DANH SÁCH CHI TIẾT Ý TƯỞNG</h2>
-          <div style="font-size: 10px;">
-            ${filteredIdeas.map((idea, index) => `
-              <div style="margin-bottom: 15px; padding: 10px; border: 1px solid #ddd; border-radius: 4px; background-color: #fafafa;">
-                <p style="margin: 0; font-weight: bold;">${index + 1}. Mã: ${escapeHtml(idea.ideaCode)}</p>
-                <p style="margin: 2px 0;"><strong>Tên:</strong> ${escapeHtml(idea.fullName)}</p>
-                <p style="margin: 2px 0;"><strong>Phòng ban:</strong> ${escapeHtml(idea.department)}</p>
-                <p style="margin: 2px 0;"><strong>Quyết định phê duyệt:</strong> ${escapeHtml(idea.status)}</p>
-                <p style="margin: 2px 0;"><strong>Trạng thái triển khai:</strong> ${escapeHtml((idea as any).implementationStatus || 'Đề xuất mới')}</p>
-                <p style="margin: 2px 0;"><strong>Phòng ban triển khai:</strong> ${escapeHtml((idea as any).implementationDepartment || 'Chưa xác định')}</p>
-                <p style="margin: 2px 0;"><strong>Giá trị làm lợi:</strong> ${((idea as any).benefitValue || 0).toLocaleString('vi-VN')} VNĐ</p>
-                <p style="margin: 2px 0;"><strong>Tiền thưởng:</strong> ${((idea as any).rewardAmount || 0).toLocaleString('vi-VN')} VNĐ</p>
-                <p style="margin: 2px 0;"><strong>Ngày gửi:</strong> ${new Date(idea.submissionDate).toLocaleDateString('vi-VN')}</p>
-                <p style="margin: 2px 0;"><strong>Ý tưởng:</strong> ${escapeHtml(idea.idea.substring(0, 150))}${idea.idea.length > 150 ? '...' : ''}</p>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-        ` : ''}
       </div>
-    `;
-    return htmlContent;
+    `);
+
+    const deptEntries = Object.entries(departmentImplementationStats);
+    if (deptEntries.length > 0) {
+      blocks.push(`
+        <div style="font-family: Arial, sans-serif; color: #0f172a; padding: 8px 0 6px;">
+          <h2 style="font-size: 15px; font-weight: bold; color: #1d4ed8; margin: 0;">2. THỐNG KÊ THEO PHÒNG BAN / PHÂN XƯỞNG</h2>
+        </div>
+      `);
+      deptEntries.forEach(([dept, stats]) => {
+        blocks.push(`
+          <div style="font-family: Arial, sans-serif; color: #0f172a; font-size: 11px; margin-bottom: 6px; padding: 8px 10px; background-color: #f8fafc; border-left: 3px solid #1d4ed8;">
+            <p style="font-weight: bold; margin: 0;">${escapeHtml(dept)}</p>
+            <p style="margin: 2px 0;">Tổng: ${stats.total} | Triển khai: ${stats.implemented} | Nghiệm thu thành công: ${stats.successful} (${stats.successRate.toFixed(1)}%)</p>
+            <p style="margin: 2px 0;">Làm lợi: ${stats.benefitValue.toLocaleString('vi-VN')} VNĐ | Tiền thưởng: ${stats.rewardAmount.toLocaleString('vi-VN')} VNĐ</p>
+          </div>
+        `);
+      });
+    }
+
+    if (topDeptByBenefit.length > 0 || topDeptByReward.length > 0 || topUsersByReward.length > 0) {
+      blocks.push(`
+        <div style="font-family: Arial, sans-serif; color: #0f172a; padding: 8px 0;">
+          ${
+            topDeptByBenefit.length > 0
+              ? `<div style="margin-bottom: 14px;">
+                  <h2 style="font-size: 15px; font-weight: bold; color: #1d4ed8; margin: 0 0 6px;">3. ĐƠN VỊ DẪN ĐẦU GIÁ TRỊ LÀM LỢI</h2>
+                  <div style="font-size: 12px;">
+                    ${topDeptByBenefit
+                      .map(
+                        ([dept, stats], idx) =>
+                          `<p style="margin: 3px 0;">${idx + 1}. ${escapeHtml(dept)}: <strong>${stats.benefitValue.toLocaleString('vi-VN')} VNĐ</strong></p>`
+                      )
+                      .join('')}
+                  </div>
+                </div>`
+              : ''
+          }
+          ${
+            topDeptByReward.length > 0
+              ? `<div style="margin-bottom: 14px;">
+                  <h2 style="font-size: 15px; font-weight: bold; color: #1d4ed8; margin: 0 0 6px;">4. ĐƠN VỊ DẪN ĐẦU KHEN THƯỞNG</h2>
+                  <div style="font-size: 12px;">
+                    ${topDeptByReward
+                      .map(
+                        ([dept, stats], idx) =>
+                          `<p style="margin: 3px 0;">${idx + 1}. ${escapeHtml(dept)}: <strong>${stats.rewardAmount.toLocaleString('vi-VN')} VNĐ</strong></p>`
+                      )
+                      .join('')}
+                  </div>
+                </div>`
+              : ''
+          }
+          ${
+            topUsersByReward.length > 0
+              ? `<div>
+                  <h2 style="font-size: 15px; font-weight: bold; color: #1d4ed8; margin: 0 0 6px;">5. CÁ NHÂN TIÊU BIỂU</h2>
+                  <div style="font-size: 12px;">
+                    ${topUsersByReward
+                      .map(
+                        (user, idx) => `
+                      <div style="margin-bottom: 6px; padding: 6px 10px; background-color: #f1f5f9; border-radius: 4px;">
+                        <p style="margin: 0; font-weight: bold;">${idx + 1}. ${escapeHtml(user.name)} (${escapeHtml(user.department)})</p>
+                        <p style="margin: 2px 0; font-size: 11px;">Số ý tưởng: ${user.ideaCount} | Làm lợi: ${user.totalBenefit.toLocaleString('vi-VN')} VNĐ | Thưởng: ${user.totalReward.toLocaleString('vi-VN')} VNĐ</p>
+                      </div>`
+                      )
+                      .join('')}
+                  </div>
+                </div>`
+              : ''
+          }
+        </div>
+      `);
+    }
+
+    if (reportType === 'detailed' && filteredIdeas.length > 0) {
+      blocks.push(`
+        <div style="font-family: Arial, sans-serif; color: #0f172a; padding: 10px 0 6px;">
+          <h2 style="font-size: 15px; font-weight: bold; color: #1d4ed8; margin: 0; border-bottom: 1px solid #cbd5e1; padding-bottom: 6px;">6. DANH SÁCH CHI TIẾT Ý TƯỞNG (${filteredIdeas.length} HỒ SƠ)</h2>
+        </div>
+      `);
+
+      filteredIdeas.forEach((idea, index) => {
+        const statusLabel = IdeaStatusLabels[idea.status as IdeaStatus] || String(idea.status || '');
+        const cleanTitle = parseCleanIdeaPreview(idea.idea).title || idea.idea || '';
+        blocks.push(`
+          <div style="font-family: Arial, sans-serif; color: #0f172a; font-size: 11px; line-height: 1.5; margin-bottom: 8px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 4px; background-color: #ffffff;">
+            <p style="margin: 0; font-weight: bold;">${index + 1}. [${escapeHtml(idea.ideaCode)}] ${escapeHtml(normalizeProposerName(idea.fullName))} – ${escapeHtml(idea.department)}</p>
+            <p style="margin: 2px 0;"><strong>Trạng thái:</strong> ${escapeHtml(statusLabel)} | <strong>Triển khai:</strong> ${escapeHtml((idea as any).implementationStatus || 'Đề xuất mới')} | <strong>Ngày nộp:</strong> ${new Date(idea.submissionDate).toLocaleDateString('vi-VN')}</p>
+            <p style="margin: 2px 0;"><strong>Làm lợi:</strong> ${(Number((idea as any).benefitValue) || 0).toLocaleString('vi-VN')} VNĐ | <strong>Thưởng:</strong> ${(Number((idea as any).rewardAmount) || 0).toLocaleString('vi-VN')} VNĐ</p>
+            <p style="margin: 2px 0;"><strong>Nội dung:</strong> ${escapeHtml(cleanTitle.substring(0, 180))}${cleanTitle.length > 180 ? '...' : ''}</p>
+          </div>
+        `);
+      });
+    }
+
+    return blocks;
   };
 
   const generatePDF = async () => {
     setGenerating(true);
     try {
-      // html2canvas + jspdf rất nặng, chỉ nạp khi người dùng thực sự tạo PDF.
       const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([
         import('html2canvas'),
         import('jspdf'),
       ]);
-      
-      // Create temporary div with isolated styling
-      const tempDiv = document.createElement('div');
-      tempDiv.innerHTML = generateHTMLContent();
-      tempDiv.style.cssText = `
-        width: 794px;
-        position: absolute;
+
+      const blocks = buildPdfBlocks();
+      const canvases: HTMLCanvasElement[] = [];
+
+      const host = document.createElement('div');
+      host.style.cssText = `
+        width: 750px;
+        position: fixed;
         left: -9999px;
         top: 0;
-        background-color: white;
-        padding: 20px;
+        background-color: #ffffff;
+        padding: 4px 8px;
         font-family: Arial, sans-serif;
-        color: #333;
-        border: none;
-        box-shadow: none;
-        transform: none;
-        opacity: 1;
+        color: #0f172a;
       `;
-      
-      // Remove any Material-UI classes that might cause OKLCH issues
-      tempDiv.className = '';
-      tempDiv.removeAttribute('class');
-      
-      document.body.appendChild(tempDiv);
-      
-      // Wait for DOM to settle
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
-      // Convert to canvas with simple settings
-      const canvas = await html2canvas(tempDiv, {
-        scale: 1.5,
-        useCORS: true,
-        allowTaint: false,
-        backgroundColor: '#ffffff',
-        width: 794,
-        height: tempDiv.scrollHeight,
-        logging: false,
-        ignoreElements: (element) => {
-          // Skip elements that might cause OKLCH color issues
-          const htmlElement = element as HTMLElement;
-          return htmlElement.style?.color?.includes('oklch') || 
-                 htmlElement.style?.backgroundColor?.includes('oklch') ||
-                 htmlElement.style?.borderColor?.includes('oklch');
-        },
-        onclone: (clonedDoc) => {
-          // Remove any OKLCH colors from cloned document
-          const style = clonedDoc.createElement('style');
-          style.textContent = `
-            * {
-              color: #333 !important;
-              background-color: white !important;
-              border-color: #ddd !important;
-            }
-          `;
-          clonedDoc.head.appendChild(style);
+      document.body.appendChild(host);
+
+      try {
+        for (const blockHtml of blocks) {
+          host.innerHTML = blockHtml;
+          await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
+
+          const canvas = await html2canvas(host, {
+            scale: 1.5,
+            useCORS: true,
+            allowTaint: false,
+            backgroundColor: '#ffffff',
+            width: 750,
+            height: host.scrollHeight,
+            logging: false,
+          });
+          canvases.push(canvas);
         }
-      });
-      
-      document.body.removeChild(tempDiv);
-      
-      // Create PDF
+      } finally {
+        document.body.removeChild(host);
+      }
+
       const pdf = new jsPDF('p', 'mm', 'a4');
       const pageWidth = pdf.internal.pageSize.getWidth();
       const pageHeight = pdf.internal.pageSize.getHeight();
-      
-      const imgWidth = pageWidth;
-      const imgHeight = (canvas.height * pageWidth) / canvas.width;
-      
-      if (imgHeight <= pageHeight) {
-        // Single page
-        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, imgWidth, imgHeight);
-      } else {
-        // Multiple pages
-        let heightLeft = imgHeight;
-        let position = 0;
-        
-        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, position, imgWidth, imgHeight);
-        heightLeft -= pageHeight;
-        
-        while (heightLeft >= 0) {
-          position = heightLeft - imgHeight;
+      const marginX = 10;
+      const marginY = 10;
+      const printableW = pageWidth - marginX * 2;
+      const maxY = pageHeight - marginY;
+      let cursorY = marginY;
+
+      for (const canvas of canvases) {
+        const blockHeightMm = (canvas.height * printableW) / canvas.width;
+        if (cursorY > marginY && cursorY + blockHeightMm > maxY) {
           pdf.addPage();
-          pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, position, imgWidth, imgHeight);
-          heightLeft -= pageHeight;
+          cursorY = marginY;
         }
+
+        pdf.addImage(
+          canvas.toDataURL('image/jpeg', 0.92),
+          'JPEG',
+          marginX,
+          cursorY,
+          printableW,
+          blockHeightMm
+        );
+        cursorY += blockHeightMm + 1.5;
       }
-      
+
       const fileName = `bao_cao_thong_ke_${new Date().toISOString().split('T')[0]}.pdf`;
       pdf.save(fileName);
-      
       setOpen(false);
-      
     } catch (error) {
       console.error('PDF generation error:', error);
-      
-      // If OKLCH error occurs, try fallback method
-      if ((error as Error).message.includes('oklch') || (error as Error).message.includes('color function')) {
-        try {
-          await generatePDFFallback();
-          return;
-        } catch (fallbackError) {
-          console.error('Fallback method also failed:', fallbackError);
-        }
-      }
-      
       alert('Có lỗi xảy ra khi tạo PDF: ' + (error as Error).message);
     } finally {
       setGenerating(false);
     }
   };
 
-  // Fallback method using direct jsPDF without html2canvas
-  const generatePDFFallback = async () => {
-    try {
-      const { default: jsPDF } = await import('jspdf');
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      let yPosition = 20;
-
-      // Set font and colors
-      pdf.setFont('times', 'bold');
-      pdf.setTextColor(0, 0, 0);
-      pdf.setDrawColor(0, 0, 0);
-
-      // Title
-      pdf.setFontSize(20);
-      pdf.text('BÁO CÁO THỐNG KÊ Ý TƯỞNG CẢI TIẾN', pageWidth / 2, yPosition, { align: 'center' });
-      yPosition += 15;
-
-      // Date and filters
-      pdf.setFontSize(12);
-      pdf.setFont('times', 'normal');
-      pdf.text(`Ngày tạo báo cáo: ${new Date().toLocaleDateString('vi-VN')}`, 20, yPosition);
-      yPosition += 8;
-      pdf.text(`Khoảng thời gian: ${getTimeRangeLabel(timeRange)}`, 20, yPosition);
-      yPosition += 8;
-      pdf.text(`Phòng ban: ${departmentFilter === 'all' ? 'Tất cả' : departmentFilter}`, 20, yPosition);
-      yPosition += 15;
-
-      // Summary statistics
-      pdf.setFontSize(16);
-      pdf.setFont('times', 'bold');
-      pdf.text('TỔNG QUAN THỐNG KÊ', 20, yPosition);
-      yPosition += 10;
-
-      pdf.setFontSize(12);
-      pdf.setFont('times', 'normal');
-      pdf.text(`• Tổng số ý tưởng: ${totalIdeas}`, 20, yPosition);
-      yPosition += 8;
-      pdf.text(`• Ý tưởng đã triển khai: ${implementedCount}`, 20, yPosition);
-      yPosition += 8;
-      pdf.text(`• Tỷ lệ triển khai thành công: ${implementationSuccessRate}%`, 20, yPosition);
-      yPosition += 8;
-      pdf.text(`• Đề xuất mới: ${newIdeas}`, 20, yPosition);
-      yPosition += 8;
-      pdf.text(`• Không đạt: ${failedIdeas}`, 20, yPosition);
-      yPosition += 8;
-      pdf.text(`• Tỷ lệ phê duyệt: ${approvalRate}%`, 20, yPosition);
-      yPosition += 15;
-
-      // Value statistics
-      pdf.setFontSize(16);
-      pdf.setFont('times', 'bold');
-      pdf.text('THỐNG KÊ GIÁ TRỊ', 20, yPosition);
-      yPosition += 10;
-
-      pdf.setFontSize(12);
-      pdf.setFont('times', 'normal');
-      pdf.text(`• Tổng giá trị làm lợi: ${(totalBenefitValue / 1000000).toFixed(1)}M VND`, 20, yPosition);
-      yPosition += 8;
-      pdf.text(`• Tổng tiền thưởng: ${(totalRewardAmount / 1000000).toFixed(1)}M VND`, 20, yPosition);
-      yPosition += 15;
-
-      // Top departments
-      if (topDepartments.length > 0) {
-        if (yPosition > pageHeight - 50) {
-          pdf.addPage();
-          yPosition = 20;
-        }
-        
-        pdf.setFontSize(16);
-        pdf.setFont('times', 'bold');
-        pdf.text('THỐNG KÊ THEO PHÒNG BAN', 20, yPosition);
-        yPosition += 10;
-
-        pdf.setFontSize(12);
-        pdf.setFont('times', 'normal');
-        
-        topDepartments.forEach(([dept, count], index) => {
-          if (yPosition > pageHeight - 20) {
-            pdf.addPage();
-            yPosition = 20;
-          }
-          pdf.text(`${index + 1}. ${dept}: ${count} ý tưởng`, 20, yPosition);
-          yPosition += 8;
-        });
-      }
-
-      const fileName = `bao_cao_thong_ke_${new Date().toISOString().split('T')[0]}.pdf`;
-      pdf.save(fileName);
-      setOpen(false);
-      
-    } catch (error) {
-      console.error('Fallback PDF generation failed:', error);
-      throw error;
-    }
-  };
+  const summaryItems = [
+    { label: 'Kỳ thống kê', value: getTimeRangeLabel() },
+    { label: 'Đơn vị lọc', value: departmentFilter === 'all' ? 'Toàn công ty' : departmentFilter },
+    { label: 'Tổng ý tưởng', value: `${totalIdeas} hồ sơ` },
+    { label: 'Duyệt triển khai (lũy kế)', value: `${approvedIdeas} hồ sơ` },
+    { label: 'Tỷ lệ thành công', value: `${implementationSuccessRate}%` },
+    { label: 'Tỷ lệ phê duyệt', value: `${approvalRate}%` },
+    { label: 'Tổng giá trị làm lợi', value: `${totalBenefitValue.toLocaleString('vi-VN')} đ`, highlight: '#047857' },
+    { label: 'Tổng tiền thưởng', value: `${totalRewardAmount.toLocaleString('vi-VN')} đ`, highlight: '#1D4ED8' },
+  ];
 
   return (
     <>
       <Button
         variant="contained"
-        startIcon={<PdfIcon />}
+        size="small"
+        startIcon={<PdfIcon fontSize="small" />}
         onClick={() => setOpen(true)}
-        sx={{
-          py: 1.0,
-          px: 2.0,
-          fontSize: '0.95rem',
-          fontWeight: 'bold',
-          textTransform: 'none',
-          boxShadow: 2,
-          '&:hover': {
-            boxShadow: 4,
-            transform: 'translateY(-2px)',
-            transition: 'all 0.2s'
-          }
-        }}
+        sx={{ px: 2, minHeight: { xs: 40, md: 36 } }}
       >
         Xuất Báo cáo PDF
       </Button>
 
-      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>
-          <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
-            Tạo Báo cáo PDF
-          </Typography>
+      <Dialog
+        open={open}
+        onClose={generating ? undefined : () => setOpen(false)}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{
+          sx: {
+            borderRadius: '12px',
+            border: '1px solid #E2E8F0',
+            boxShadow: '0 20px 25px -5px rgba(15, 23, 42, 0.12), 0 8px 10px -6px rgba(15, 23, 42, 0.08)',
+          },
+        }}
+      >
+        <DialogTitle
+          sx={{
+            px: 3,
+            py: 2,
+            borderBottom: '1px solid #E2E8F0',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <Box>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600, color: '#0F172A' }}>
+              Xuất Báo cáo Thống kê PDF
+            </Typography>
+            <Typography variant="caption" sx={{ color: '#64748B' }}>
+              Định dạng trang A4 chuẩn in ấn dành cho họp giao ban Kaizen
+            </Typography>
+          </Box>
+          <IconButton
+            onClick={() => setOpen(false)}
+            disabled={generating}
+            size="small"
+            aria-label="Đóng hộp thoại"
+            sx={{ color: '#64748B' }}
+          >
+            <CloseIcon fontSize="small" />
+          </IconButton>
         </DialogTitle>
-        <DialogContent>
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, mt: 2 }}>
-            <FormControl fullWidth>
-              <InputLabel>Loại báo cáo</InputLabel>
+
+        <DialogContent sx={{ px: 3, pt: '20px !important', pb: 2.5 }}>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
+            <FormControl fullWidth size="small">
+              <InputLabel id="report-type-select-label">Loại báo cáo</InputLabel>
               <Select
+                labelId="report-type-select-label"
                 value={reportType}
-                onChange={(e) => setReportType(e.target.value)}
+                onChange={e => setReportType(e.target.value)}
                 label="Loại báo cáo"
               >
-                <MenuItem value="summary">Tóm tắt thống kê</MenuItem>
-                <MenuItem value="detailed">Chi tiết đầy đủ</MenuItem>
+                <MenuItem value="summary">Báo cáo tóm tắt điều hành</MenuItem>
+                <MenuItem value="detailed">Báo cáo kèm danh sách chi tiết</MenuItem>
               </Select>
             </FormControl>
 
-            <Card sx={{ p: 2, bgcolor: '#f5f5f5' }}>
-              <Typography variant="subtitle2" gutterBottom sx={{ fontWeight: 'bold' }}>
-                Thông tin báo cáo:
+            <Box
+              sx={{
+                p: 2,
+                borderRadius: '10px',
+                border: '1px solid #E2E8F0',
+                bgcolor: '#F8FAFC',
+              }}
+            >
+              <Typography
+                variant="caption"
+                sx={{ fontWeight: 600, color: '#475569', display: 'block', mb: 1.25 }}
+              >
+                Dữ liệu đưa vào báo cáo
               </Typography>
-              <Grid container spacing={1}>
-                <Grid item xs={6}>
-                  <Typography variant="body2">Khoảng thời gian:</Typography>
-                  <Chip label={getTimeRangeLabel(timeRange)} size="small" />
-                </Grid>
-                <Grid item xs={6}>
-                  <Typography variant="body2">Phòng ban:</Typography>
-                  <Chip label={departmentFilter === 'all' ? 'Tất cả' : departmentFilter} size="small" />
-                </Grid>
-                <Grid item xs={6}>
-                  <Typography variant="body2">Tổng ý tưởng:</Typography>
-                  <Chip label={totalIdeas} color="primary" size="small" />
-                </Grid>
-                <Grid item xs={6}>
-                  <Typography variant="body2">Đã triển khai:</Typography>
-                  <Chip label={implementedCount} color="info" size="small" />
-                </Grid>
-                <Grid item xs={6}>
-                  <Typography variant="body2">Tỷ lệ thành công:</Typography>
-                  <Chip label={`${implementationSuccessRate}%`} color="success" size="small" />
-                </Grid>
-                <Grid item xs={6}>
-                  <Typography variant="body2">Tỷ lệ phê duyệt:</Typography>
-                  <Chip label={`${approvalRate}%`} color="warning" size="small" />
-                </Grid>
-                <Grid item xs={6}>
-                  <Typography variant="body2">Giá trị làm lợi:</Typography>
-                  <Chip label={`${(totalBenefitValue / 1000000).toFixed(1)}M VNĐ`} color="secondary" size="small" />
-                </Grid>
-                <Grid item xs={6}>
-                  <Typography variant="body2">Tổng tiền thưởng:</Typography>
-                  <Chip label={`${(totalRewardAmount / 1000000).toFixed(1)}M VNĐ`} color="error" size="small" />
-                </Grid>
-              </Grid>
-            </Card>
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' },
+                  gap: 1.25,
+                }}
+              >
+                {summaryItems.map(item => (
+                  <Box
+                    key={item.label}
+                    sx={{
+                      px: 1.5,
+                      py: 1,
+                      borderRadius: '8px',
+                      bgcolor: '#FFFFFF',
+                      border: '1px solid #E2E8F0',
+                    }}
+                  >
+                    <Typography variant="caption" sx={{ color: '#64748B', display: 'block' }}>
+                      {item.label}
+                    </Typography>
+                    <Typography
+                      variant="body2"
+                      sx={{
+                        fontWeight: 600,
+                        color: item.highlight || '#0F172A',
+                        fontVariantNumeric: 'tabular-nums',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {item.value}
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
+            </Box>
 
             {generating && (
-              <Alert severity="info" sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                <CircularProgress size={20} />
-                Đang tạo báo cáo PDF... (Quá trình này có thể mất vài giây)
+              <Alert
+                severity="info"
+                icon={<CircularProgress size={18} />}
+                sx={{ borderRadius: '8px' }}
+              >
+                Đang kết xuất báo cáo PDF A4...
               </Alert>
             )}
           </Box>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setOpen(false)} disabled={generating}>
+
+        <DialogActions
+          sx={{
+            px: 3,
+            py: 1.75,
+            borderTop: '1px solid #E2E8F0',
+            bgcolor: '#F8FAFC',
+          }}
+        >
+          <Button
+            onClick={() => setOpen(false)}
+            disabled={generating}
+            variant="outlined"
+            sx={{ color: '#475569', borderColor: '#CBD5E1' }}
+          >
             Hủy
           </Button>
-          <Button 
-            onClick={generatePDF} 
-            variant="contained" 
-            startIcon={<FileDownloadIcon />}
+          <Button
+            onClick={generatePDF}
+            variant="contained"
+            startIcon={<FileDownloadIcon fontSize="small" />}
             disabled={generating}
           >
             {generating ? 'Đang tạo...' : 'Tạo PDF'}

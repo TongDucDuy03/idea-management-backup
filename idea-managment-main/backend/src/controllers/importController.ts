@@ -65,7 +65,9 @@ const DEFAULT_COLUMN_MAPPING: Record<string, string> = {
   'Expected Completion Date': 'expectedCompletionDate',
   'Trạng thái duy trì/mở rộng': 'netReserveStatus', // Alias
   'Ghi chú lý do (Dừng/Hủy)': 'reasonNote',
-  'Reason Note': 'reasonNote'
+  'Reason Note': 'reasonNote',
+  'Phân loại lao động': 'laborType',
+  'Labor Type': 'laborType'
 };
 
 // Hàm parse date từ Excel (hỗ trợ cả string và serial number)
@@ -547,6 +549,47 @@ async function validateAndParseRow(
         if (status === ImportRowStatus.OK) {
           status = ImportRowStatus.WARNING;
         }
+      }
+    }
+  }
+
+  // Phân loại lao động (Lao động trực tiếp / Lao động gián tiếp)
+  const laborCol = columnMapping['laborType'];
+  const hasLaborCol = Boolean(laborCol && row[laborCol] !== undefined);
+  const hasLaborColVN = row['Phân loại lao động'] !== undefined;
+  const hasLaborColEN = row['Labor Type'] !== undefined;
+
+  if (hasLaborCol || hasLaborColVN || hasLaborColEN) {
+    const rawLabor = String(
+      (laborCol ? row[laborCol] : undefined) ?? row['Phân loại lao động'] ?? row['Labor Type'] ?? ''
+    ).trim();
+    const lowerLabor = rawLabor.toLowerCase();
+    let normalizedLabor = '';
+    if (lowerLabor === 'trực tiếp' || lowerLabor === 'lao động trực tiếp') {
+      normalizedLabor = 'Lao động trực tiếp';
+    } else if (lowerLabor === 'gián tiếp' || lowerLabor === 'lao động gián tiếp') {
+      normalizedLabor = 'Lao động gián tiếp';
+    }
+
+    const currentLabor = (idea as any).laborType || '';
+    if (rawLabor === '') {
+      if (currentLabor !== '') {
+        payload.laborType = '';
+        diff.current.laborType = currentLabor;
+        diff.new.laborType = '';
+        if (status === ImportRowStatus.OK) {
+          status = ImportRowStatus.WARNING;
+        }
+      }
+    } else if (!normalizedLabor) {
+      messages.push(`Phân loại lao động "${rawLabor}" không hợp lệ (chấp nhận "Lao động trực tiếp" hoặc "Lao động gián tiếp")`);
+      status = ImportRowStatus.ERROR;
+    } else if (normalizedLabor !== currentLabor) {
+      payload.laborType = normalizedLabor;
+      diff.current.laborType = currentLabor;
+      diff.new.laborType = normalizedLabor;
+      if (status === ImportRowStatus.OK) {
+        status = ImportRowStatus.WARNING;
       }
     }
   }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Box,
@@ -8,8 +8,6 @@ import {
   Button,
   IconButton,
   Container,
-  useScrollTrigger,
-  Slide,
   useMediaQuery,
   useTheme,
   Drawer,
@@ -18,31 +16,19 @@ import {
   ListItemButton,
   ListItemText,
   ListItemIcon,
-  BottomNavigation,
-  BottomNavigationAction,
-  Paper,
+  Divider,
 } from '@mui/material';
 import {
   Menu as MenuIcon,
   Close as CloseIcon,
-  Assessment as AssessmentIcon,
-  AdminPanelSettings as AdminIcon,
-  Home as HomeIcon,
+  AssessmentOutlined as AssessmentIcon,
+  LockOutlined as AdminIcon,
+  HomeOutlined as HomeIcon,
+  EmojiEventsOutlined as TrophyIcon,
 } from '@mui/icons-material';
-import { COLORS } from '../theme/theme';
 
 interface PublicLayoutProps {
   children: React.ReactNode;
-}
-
-// Hide navbar on scroll down
-function HideOnScroll({ children }: { children: React.ReactElement }) {
-  const trigger = useScrollTrigger();
-  return (
-    <Slide appear={false} direction="down" in={!trigger}>
-      {children}
-    </Slide>
-  );
 }
 
 const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
@@ -51,183 +37,235 @@ const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 20);
-    };
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
 
   const navItems = [
-    { label: 'Thống kê', path: '/statistics-view', icon: <AssessmentIcon /> },
-    { label: 'Admin', path: '/login', icon: <AdminIcon /> },
+    { label: 'Đường đua Kaizen', path: '/race-view', icon: <TrophyIcon sx={{ fontSize: 18 }} /> },
+    { label: 'Thống kê', path: '/statistics-view', icon: <AssessmentIcon sx={{ fontSize: 18 }} /> },
+    { label: 'Quản trị', path: '/login', icon: <AdminIcon sx={{ fontSize: 17 }} /> },
   ];
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-      {/* Glass Navbar */}
-      <HideOnScroll>
-        <AppBar
-          position="fixed"
-          elevation={0}
-          sx={{
-            backgroundColor: scrolled
-              ? 'rgba(255, 255, 255, 0.85)'
-              : 'rgba(255, 255, 255, 0.6)',
-            backdropFilter: 'blur(20px)',
-            WebkitBackdropFilter: 'blur(20px)',
-            borderBottom: scrolled
-              ? `1px solid ${COLORS.slate[200]}`
-              : '1px solid rgba(255,255,255,0.2)',
-            transition: 'all 0.3s ease',
-          }}
-        >
-          <Container maxWidth="lg">
-            <Toolbar
-              disableGutters
-              sx={{ minHeight: { xs: 64, md: 72 }, justifyContent: 'space-between' }}
+    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: '#F4F6F9' }}>
+      <AppBar
+        className="public-layout-header"
+        position="sticky"
+        elevation={0}
+        sx={{
+          backgroundColor: 'rgba(255, 255, 255, 0.96)',
+          backdropFilter: 'blur(8px)',
+          borderBottom: '1px solid #E2E8F0',
+          color: '#0F172A',
+        }}
+      >
+        <Container maxWidth="lg">
+          <Toolbar
+            disableGutters
+            sx={{ minHeight: { xs: 56, md: 60 }, justifyContent: 'space-between' }}
+          >
+            {/* Brand */}
+            <Box
+              onClick={() => navigate('/')}
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1.5,
+                cursor: 'pointer',
+              }}
             >
-              {/* Logo */}
               <Box
+                component="img"
+                src="/vico-logo.png"
+                alt="VICO"
                 sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1.5,
-                  cursor: 'pointer',
-                  '&:hover': { opacity: 0.8 },
-                  transition: 'opacity 0.2s',
+                  height: 28,
+                  width: 'auto',
+                  maxWidth: 68,
+                  objectFit: 'contain',
                 }}
-                onClick={() => navigate('/')}
-              >
-                <Box
-                  component="img"
-                  src="/vico-logo.png"
-                  alt="VICO"
+              />
+              <Divider orientation="vertical" flexItem sx={{ height: 20, alignSelf: 'center', borderColor: '#E2E8F0' }} />
+              <Box>
+                <Typography
                   sx={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: '8px',
-                    objectFit: 'contain',
+                    fontWeight: 600,
+                    fontSize: { xs: '0.875rem', sm: '0.9375rem' },
+                    color: '#0F172A',
+                    letterSpacing: '-0.01em',
+                    lineHeight: 1.2,
                   }}
-                />
-                <Box>
-                  <Typography
-                    variant="h6"
-                    sx={{
-                      fontWeight: 800,
-                      fontSize: '1.1rem',
-                      color: COLORS.navy.main,
-                      letterSpacing: '-0.02em',
-                      lineHeight: 1.2,
-                    }}
-                  >
-                    VICO
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      color: COLORS.slate[500],
-                      fontSize: '0.6rem',
-                      letterSpacing: '0.04em',
-                      textTransform: 'uppercase',
-                      fontWeight: 600,
-                    }}
-                  >
-                    Cải tiến liên tục
-                  </Typography>
-                </Box>
-              </Box>
-
-              {/* Desktop Nav */}
-              {!isMobile && (
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  {navItems.map((item) => (
-                    <Button
-                      key={item.path}
-                      onClick={() => navigate(item.path)}
-                      variant={location.pathname === item.path ? 'contained' : 'text'}
-                      size="small"
-                      sx={{
-                        color:
-                          location.pathname === item.path ? '#fff' : COLORS.slate[600],
-                        fontWeight: 600,
-                        px: 2,
-                        py: 1,
-                        borderRadius: '10px',
-                        fontSize: '0.875rem',
-                        ...(location.pathname !== item.path && {
-                          '&:hover': {
-                            backgroundColor: COLORS.slate[100],
-                          },
-                        }),
-                      }}
-                    >
-                      {item.label}
-                    </Button>
-                  ))}
-                </Box>
-              )}
-
-              {/* Mobile Menu Toggle */}
-              {isMobile && (
-                <IconButton
-                  onClick={() => setMobileMenuOpen(true)}
-                  sx={{ color: COLORS.navy.main }}
                 >
-                  <MenuIcon />
-                </IconButton>
-              )}
-            </Toolbar>
-          </Container>
-        </AppBar>
-      </HideOnScroll>
+                  Cổng Sáng Kiến Kaizen
+                </Typography>
+                <Typography
+                  variant="caption"
+                  sx={{
+                    display: { xs: 'none', sm: 'block' },
+                    color: '#64748B',
+                    fontSize: '0.75rem',
+                    lineHeight: 1.25,
+                  }}
+                >
+                  Hệ thống tiếp nhận & cải tiến liên tục
+                </Typography>
+              </Box>
+            </Box>
 
-      {/* Mobile Menu Drawer */}
+            {/* Desktop Nav */}
+            {!isMobile ? (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Button
+                  onClick={() => navigate('/race-view')}
+                  variant="text"
+                  size="small"
+                  startIcon={
+                    <TrophyIcon
+                      sx={{
+                        fontSize: 17,
+                        color: location.pathname === '/race-view' ? '#B45309' : '#64748B',
+                      }}
+                    />
+                  }
+                  sx={{
+                    height: 34,
+                    px: 1.5,
+                    borderRadius: '8px',
+                    backgroundColor: location.pathname === '/race-view' ? '#FEF3C7' : 'transparent',
+                    color: location.pathname === '/race-view' ? '#92400E' : '#334155',
+                    fontWeight: location.pathname === '/race-view' ? 600 : 500,
+                    fontSize: '0.84375rem',
+                    '&:hover': {
+                      backgroundColor: location.pathname === '/race-view' ? '#FDE68A' : '#F1F5F9',
+                      color: '#0F172A',
+                    },
+                  }}
+                >
+                  Đường đua Kaizen
+                </Button>
+                <Button
+                  onClick={() => navigate('/statistics-view')}
+                  variant="text"
+                  size="small"
+                  startIcon={<AssessmentIcon sx={{ fontSize: 17, color: '#64748B' }} />}
+                  sx={{
+                    height: 34,
+                    px: 1.5,
+                    borderRadius: '8px',
+                    color: '#334155',
+                    fontWeight: 500,
+                    fontSize: '0.84375rem',
+                    '&:hover': { backgroundColor: '#F1F5F9', color: '#0F172A' },
+                  }}
+                >
+                  Thống kê
+                </Button>
+                <Button
+                  onClick={() => navigate('/login')}
+                  variant="outlined"
+                  size="small"
+                  startIcon={<AdminIcon sx={{ fontSize: 16, color: '#64748B' }} />}
+                  sx={{
+                    height: 34,
+                    px: 1.5,
+                    borderRadius: '8px',
+                    borderColor: '#CBD5E1',
+                    color: '#0F172A',
+                    fontWeight: 500,
+                    fontSize: '0.84375rem',
+                    backgroundColor: '#FFFFFF',
+                    '&:hover': { backgroundColor: '#F8FAFC', borderColor: '#94A3B8' },
+                  }}
+                >
+                  Đăng nhập Quản trị
+                </Button>
+              </Box>
+            ) : (
+              <IconButton
+                aria-label="Mở menu điều hướng"
+                onClick={() => setMobileMenuOpen(true)}
+                size="small"
+                sx={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: '8px',
+                  border: '1px solid #E2E8F0',
+                  color: '#0F172A',
+                }}
+              >
+                <MenuIcon sx={{ fontSize: 20 }} />
+              </IconButton>
+            )}
+          </Toolbar>
+        </Container>
+      </AppBar>
+
+      {/* Mobile Drawer */}
       <Drawer
         anchor="right"
         open={mobileMenuOpen}
         onClose={() => setMobileMenuOpen(false)}
-        sx={{
-          '& .MuiDrawer-paper': {
-            width: 280,
-            borderRadius: '16px 0 0 16px',
+        PaperProps={{
+          sx: {
+            width: 260,
+            borderLeft: '1px solid #E2E8F0',
           },
         }}
       >
         <Box sx={{ p: 2 }}>
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
-            <IconButton onClick={() => setMobileMenuOpen(false)}>
-              <CloseIcon />
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
+            <Typography sx={{ fontWeight: 600, fontSize: '0.9375rem', color: '#0F172A' }}>
+              Điều hướng
+            </Typography>
+            <IconButton aria-label="Đóng menu" size="small" onClick={() => setMobileMenuOpen(false)}>
+              <CloseIcon sx={{ fontSize: 18 }} />
             </IconButton>
           </Box>
-          <List>
+          <Divider sx={{ mb: 1.5 }} />
+          <List disablePadding>
+            <ListItem disablePadding sx={{ mb: 0.5 }}>
+              <ListItemButton
+                onClick={() => {
+                  navigate('/');
+                  setMobileMenuOpen(false);
+                }}
+                sx={{
+                  borderRadius: '8px',
+                  backgroundColor: location.pathname === '/' ? '#EFF6FF' : 'transparent',
+                }}
+              >
+                <ListItemIcon sx={{ color: location.pathname === '/' ? '#1D4ED8' : '#64748B', minWidth: 34 }}>
+                  <HomeIcon sx={{ fontSize: 18 }} />
+                </ListItemIcon>
+                <ListItemText
+                  primary="Gửi ý tưởng"
+                  primaryTypographyProps={{
+                    fontWeight: location.pathname === '/' ? 600 : 500,
+                    fontSize: '0.875rem',
+                    color: location.pathname === '/' ? '#1E40AF' : '#0F172A',
+                  }}
+                />
+              </ListItemButton>
+            </ListItem>
             {navItems.map((item) => (
-              <ListItem key={item.path} disablePadding>
+              <ListItem key={item.path} disablePadding sx={{ mb: 0.5 }}>
                 <ListItemButton
                   onClick={() => {
                     navigate(item.path);
                     setMobileMenuOpen(false);
                   }}
                   sx={{
-                    borderRadius: '10px',
-                    mb: 0.5,
-                    backgroundColor:
-                      location.pathname === item.path
-                        ? `${COLORS.blue[50]}`
-                        : 'transparent',
+                    borderRadius: '8px',
+                    backgroundColor: location.pathname === item.path ? '#EFF6FF' : 'transparent',
                   }}
                 >
-                  <ListItemIcon sx={{ color: COLORS.blue[500], minWidth: 40 }}>
+                  <ListItemIcon sx={{ color: location.pathname === item.path ? '#1D4ED8' : '#64748B', minWidth: 34 }}>
                     {item.icon}
                   </ListItemIcon>
                   <ListItemText
                     primary={item.label}
                     primaryTypographyProps={{
-                      fontWeight: location.pathname === item.path ? 700 : 500,
-                      fontSize: '0.938rem',
+                      fontWeight: location.pathname === item.path ? 600 : 500,
+                      fontSize: '0.875rem',
+                      color: location.pathname === item.path ? '#1E40AF' : '#0F172A',
                     }}
                   />
                 </ListItemButton>
@@ -237,91 +275,27 @@ const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
         </Box>
       </Drawer>
 
-      {/* Spacer for fixed navbar */}
-      <Toolbar sx={{ minHeight: { xs: 64, md: 72 } }} />
-
       {/* Main Content */}
-      <Box
-        component="main"
-        sx={{
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-        }}
-      >
+      <Box component="main" sx={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         {children}
       </Box>
 
       {/* Footer */}
       <Box
+        className="public-layout-footer"
         component="footer"
         sx={{
-          py: 3,
+          py: 2.5,
           px: 2,
-          pb: { xs: 9, md: 3 }, // Leave space for fixed bottom nav on mobile
           textAlign: 'center',
-          borderTop: `1px solid ${COLORS.slate[200]}`,
-          backgroundColor: '#fff',
+          borderTop: '1px solid #E2E8F0',
+          backgroundColor: '#FFFFFF',
         }}
       >
-        <Typography variant="caption" color="text.secondary">
-          © {new Date().getFullYear()} VICO – Hệ thống Quản lý Ý tưởng Cải tiến.
-          Phát triển bởi Phòng Cải tiến.
+        <Typography variant="caption" sx={{ color: '#64748B' }}>
+          © {new Date().getFullYear()} VICO – Hệ thống Quản lý Ý tưởng Cải tiến (Kaizen) · Phòng Cải tiến
         </Typography>
       </Box>
-
-      {/* Mobile App Bottom Navigation Bar */}
-      {isMobile && (
-        <Paper
-          elevation={8}
-          sx={{
-            position: 'fixed',
-            bottom: 0,
-            left: 0,
-            right: 0,
-            zIndex: 1200,
-            borderRadius: 0,
-            borderTop: `1px solid ${COLORS.slate[200]}`,
-          }}
-        >
-          <BottomNavigation
-            value={location.pathname}
-            onChange={(_, newValue) => {
-              navigate(newValue);
-            }}
-            showLabels
-            sx={{
-              height: 60,
-              backgroundColor: '#ffffff',
-              '& .MuiBottomNavigationAction-root': {
-                color: COLORS.slate[500],
-                minWidth: 'auto',
-                py: 0.75,
-                '&.Mui-selected': {
-                  color: COLORS.blue[600],
-                  fontWeight: 700,
-                },
-              },
-            }}
-          >
-            <BottomNavigationAction
-              label="Trang chủ"
-              value="/"
-              icon={<HomeIcon />}
-            />
-            <BottomNavigationAction
-              label="Thống kê"
-              value="/statistics-view"
-              icon={<AssessmentIcon />}
-            />
-            <BottomNavigationAction
-              label="Admin"
-              value="/login"
-              icon={<AdminIcon />}
-            />
-          </BottomNavigation>
-        </Paper>
-      )}
     </Box>
   );
 };

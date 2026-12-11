@@ -1,27 +1,19 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Box,
-  Container,
   Typography,
   Grid,
   Card,
-  CardContent,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
-  Chip,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
-  Paper,
   LinearProgress,
   TableSortLabel,
   Button,
-  IconButton
+  IconButton,
 } from '@mui/material';
 import { NavigateBefore, NavigateNext } from '@mui/icons-material';
 import {
@@ -35,13 +27,29 @@ import {
   ArcElement,
   PointElement,
   LineElement,
-  Filler
+  Filler,
 } from 'chart.js';
-import { Bar, Doughnut, Line, Pie, getElementAtEvent } from 'react-chartjs-2';
+import { Bar, getElementAtEvent } from 'react-chartjs-2';
 import { useNavigate } from 'react-router-dom';
-import { Idea, IdeaStatus } from '../types';
+import { Idea } from '../types';
+import {
+  CHART_FONT_FAMILY,
+  VICO_CHART_PALETTE,
+  createHorizontalBarOptions,
+  createVerticalBarOptions,
+} from '../theme/chartTheme';
+import {
+  computeCompletionOnApprovedRate,
+  filterIdeasByVnCriteria,
+  getVietnamTodayStr,
+  isApprovedForImplementation,
+  isImplementedFinalOutcome,
+  isSuccessfulOutcome,
+  normalizeProposerName,
+  shiftVietnamDateStr,
+  toVietnamYearMonth,
+} from '../utils/statisticsMetrics';
 
-// Register Chart.js components
 ChartJS.register(
   CategoryScale,
   LinearScale,
@@ -61,481 +69,314 @@ interface AdvancedStatisticsProps {
   departmentFilter: string;
   dateFrom?: string;
   dateTo?: string;
-  isViewOnly?: boolean; // Thêm prop để biết có phải chế độ chỉ xem không
+  isViewOnly?: boolean;
 }
 
-const AdvancedStatistics: React.FC<AdvancedStatisticsProps> = ({ 
-  ideas, 
-  timeRange, 
+type ImplStats = {
+  total: number;
+  approved: number;
+  deploying: number;
+  implemented: number;
+  implementedFinal: number;
+  successful: number;
+};
+
+type DeptSortKey =
+  | 'department'
+  | 'total'
+  | 'approved'
+  | 'deploying'
+  | 'implemented'
+  | 'successful'
+  | 'rate';
+
+type UserSortKey =
+  | 'name'
+  | 'total'
+  | 'approved'
+  | 'deploying'
+  | 'implemented'
+  | 'successful'
+  | 'rate';
+
+const formatLocalDate = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const cardSurfaceSx = {
+  p: 2.5,
+  borderRadius: '12px',
+  border: '1px solid #E2E8F0',
+  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+  bgcolor: '#FFFFFF',
+};
+
+const EmptyChartPlaceholder: React.FC<{ message?: string }> = ({
+  message = 'Chưa có dữ liệu trong bộ lọc hiện tại',
+}) => (
+  <Box
+    sx={{
+      flex: 1,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: '8px',
+      bgcolor: '#F8FAFC',
+      border: '1px dashed #CBD5E1',
+      px: 2,
+      py: 4,
+      textAlign: 'center',
+    }}
+  >
+    <Typography variant="body2" sx={{ color: '#64748B' }}>
+      {message}
+    </Typography>
+  </Box>
+);
+
+const AdvancedStatistics: React.FC<AdvancedStatisticsProps> = ({
+  ideas,
+  timeRange,
   departmentFilter,
   dateFrom,
   dateTo,
-  isViewOnly = false
+  isViewOnly = false,
 }) => {
   const navigate = useNavigate();
-  const [selectedMetric, setSelectedMetric] = useState('ideas');
 
-  // Helper function để điều hướng sang admin hoặc admin-view tùy theo isViewOnly
   const navigateToAdmin = (query?: string) => {
     const basePath = isViewOnly ? '/admin-view' : '/admin';
     navigate(`${basePath}${query ? `?${query}` : ''}`);
   };
 
-  // Helper function to build query string with date filters, department, và timeRange
   const buildQuery = (additionalParams?: Record<string, string>) => {
     const params = new URLSearchParams();
-    
-    // Thêm dateFrom và dateTo nếu có
-    if (dateFrom) params.append('dateFrom', dateFrom);
-    if (dateTo) params.append('dateTo', dateTo);
-    if (dateFrom || dateTo) params.append('filterType', 'dateRange');
-    
-    // Thêm departmentFilter nếu không phải 'all'
+
+    if (dateFrom) params.set('dateFrom', dateFrom);
+    if (dateTo) params.set('dateTo', dateTo);
+    if (dateFrom || dateTo) params.set('filterType', 'dateRange');
+
     if (departmentFilter && departmentFilter !== 'all') {
-      params.append('department', departmentFilter);
+      params.set('department', departmentFilter);
     }
-    
-    // Thêm timeRange nếu không có dateFrom/dateTo và không phải 'all'
+
     if (!dateFrom && !dateTo && timeRange && timeRange !== 'all') {
-      // Chuyển timeRange thành khoảng ngày tương ứng
-      const today = new Date();
+      const to = getVietnamTodayStr();
       let from: string | null = null;
-      const to = today.toISOString().split('T')[0];
+      if (timeRange === 'week') from = shiftVietnamDateStr(-7);
+      else if (timeRange === 'month') from = shiftVietnamDateStr(-30);
+      else if (timeRange === 'quarter') from = shiftVietnamDateStr(-90);
+      else if (timeRange === 'year') from = shiftVietnamDateStr(-365);
 
-      if (timeRange === 'week') {
-        const weekStart = new Date(today);
-        weekStart.setDate(today.getDate() - 7);
-        from = weekStart.toISOString().split('T')[0];
-      } else if (timeRange === 'month') {
-        const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-        from = monthStart.toISOString().split('T')[0];
-      } else if (timeRange === 'quarter') {
-        const quarterStart = new Date(today.getFullYear(), Math.floor(today.getMonth() / 3) * 3, 1);
-        from = quarterStart.toISOString().split('T')[0];
-      } else if (timeRange === 'year') {
-        const yearStart = new Date(today.getFullYear(), 0, 1);
-        from = yearStart.toISOString().split('T')[0];
-      }
-
-      if (from) params.append('dateFrom', from);
-      params.append('dateTo', to);
+      if (from) params.set('dateFrom', from);
+      params.set('dateTo', to);
     }
-    
-    // Thêm các tham số bổ sung
+
     if (additionalParams) {
       Object.entries(additionalParams).forEach(([key, value]) => {
-        params.append(key, value);
+        params.set(key, value);
       });
     }
-    
+
     return params.toString();
   };
-  
-  // Refs for charts to detect clicked elements
+
   const monthlyCountBarRef = useRef<any>(null);
   const departmentTotalCountRef = useRef<any>(null);
   const departmentBenefitRef = useRef<any>(null);
   const departmentRewardRef = useRef<any>(null);
   const userRewardRef = useRef<any>(null);
   const monthlyRewardRef = useRef<any>(null);
-  const departmentPerformanceRef = useRef<any>(null);
-  const monthlySuccessRateRef = useRef<any>(null);
   const departmentApprovalRateRef = useRef<any>(null);
   const departmentImplementedPerApprovedRef = useRef<any>(null);
   const departmentIdeaShareRef = useRef<any>(null);
 
-  // Filter data based on time range and department
-  const getFilteredIdeas = () => {
-    let filtered = [...ideas];
-
-    // Filter by custom date range first (if provided)
-    if (dateFrom && dateTo) {
-      const from = new Date(dateFrom);
-      const to = new Date(dateTo);
-      to.setHours(23, 59, 59, 999); // Include entire end date
-      filtered = filtered.filter(idea => {
-        const ideaDate = new Date(idea.submissionDate);
-        return ideaDate >= from && ideaDate <= to;
-      });
-    } else {
-      // Filter by time range
-      const now = new Date();
-      if (timeRange === 'week') {
-        const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-        filtered = filtered.filter(idea => new Date(idea.submissionDate) >= weekAgo);
-      } else if (timeRange === 'month') {
-        const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-        filtered = filtered.filter(idea => new Date(idea.submissionDate) >= monthAgo);
-      } else if (timeRange === 'quarter') {
-        const quarterAgo = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
-        filtered = filtered.filter(idea => new Date(idea.submissionDate) >= quarterAgo);
-      } else if (timeRange === 'year') {
-        const yearAgo = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
-        filtered = filtered.filter(idea => new Date(idea.submissionDate) >= yearAgo);
-      }
-    }
-
-    // Filter by department
-    if (departmentFilter !== 'all') {
-      filtered = filtered.filter(idea => idea.department === departmentFilter);
-    }
-
-    return filtered;
-  };
-
-  const filteredIdeas = getFilteredIdeas();
-
-  // Calculate advanced statistics
+  const filteredIdeas = filterIdeasByVnCriteria(ideas, {
+    dateFrom,
+    dateTo,
+    timeRange,
+    departmentFilter,
+    dateField: 'submissionDate',
+  });
   const totalIdeas = filteredIdeas.length;
-  const newIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Đề xuất mới').length;
-  const reviewingIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Xem xét').length;
-  const approvedIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Phê duyệt').length;
-  const feedbackIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Phản hồi phê duyệt').length;
-  const implementingIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Đang triển khai').length;
-  const a3Ideas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Lập báo cáo A3').length;
-  const rewardApprovedIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Phê duyệt khen thưởng').length;
-  const rewardedIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Đã khen thưởng').length;
-  const failedIdeas = filteredIdeas.filter(idea => (idea as any).implementationStatus === 'Không đạt').length;
 
-  // Helpers for implementation status (defined early for reuse)
-  const isImplemented = (status?: string) =>  status === 'Lập báo cáo A3' || status === 'Phê duyệt khen thưởng' || status === 'Đã khen thưởng' || status === 'Không đạt';
-  const isSuccessful = (status?: string) => status === 'Lập báo cáo A3' || status === 'Phê duyệt khen thưởng' || status === 'Đã khen thưởng';
-  const isImplementedFinal = (status?: string) => status === 'Lập báo cáo A3' || status === 'Phê duyệt khen thưởng' || status === 'Đã khen thưởng' || status === 'Không đạt';
   const isDeploying = (status?: string) => status === 'Đang triển khai';
 
-  // Department performance analysis (quality-focused) - based on ALL ideas (not filtered by time)
-  const departmentPerformance = ideas.reduce((acc, idea) => {
-    const dept = idea.department || 'Khác';
-    if (!acc[dept]) {
-      acc[dept] = {
-        total: 0,
-        implemented: 0,
-        successful: 0,
-        successRate: 0
-      } as any;
-    }
-    acc[dept].total++;
-    if (isImplemented((idea as any).implementationStatus)) acc[dept].implemented++;
-    if (isSuccessful((idea as any).implementationStatus)) acc[dept].successful++;
-    return acc;
-  }, {} as Record<string, { total: number; implemented: number; successful: number; successRate: number }>);
+  const deptImplStatsFiltered: Record<string, ImplStats> = filteredIdeas.reduce(
+    (acc, idea) => {
+      const key = idea.department || 'Khác';
+      if (!acc[key]) {
+        acc[key] = {
+          total: 0,
+          approved: 0,
+          deploying: 0,
+          implemented: 0,
+          implementedFinal: 0,
+          successful: 0,
+        };
+      }
+      acc[key].total += 1;
+      if (isApprovedForImplementation(idea)) acc[key].approved += 1;
+      if (isDeploying((idea as any).implementationStatus)) acc[key].deploying += 1;
+      if (isImplementedFinalOutcome(idea)) {
+        acc[key].implemented += 1;
+        acc[key].implementedFinal += 1;
+      }
+      if (isSuccessfulOutcome(idea)) acc[key].successful += 1;
+      return acc;
+    },
+    {} as Record<string, ImplStats>
+  );
 
-  // Calculate implementation success rates
-  Object.keys(departmentPerformance).forEach(dept => {
-    const deptData = departmentPerformance[dept];
-    deptData.successRate = deptData.total > 0 ? (deptData.successful / deptData.total) * 100 : 0;
-  });
+  const userImplStats: Record<string, ImplStats> = filteredIdeas.reduce(
+    (acc, idea) => {
+      const key = normalizeProposerName(idea.fullName);
+      if (!acc[key]) {
+        acc[key] = {
+          total: 0,
+          approved: 0,
+          deploying: 0,
+          implemented: 0,
+          implementedFinal: 0,
+          successful: 0,
+        };
+      }
+      acc[key].total += 1;
+      if (isApprovedForImplementation(idea)) acc[key].approved += 1;
+      if (isDeploying((idea as any).implementationStatus)) acc[key].deploying += 1;
+      if (isImplementedFinalOutcome(idea)) {
+        acc[key].implemented += 1;
+        acc[key].implementedFinal += 1;
+      }
+      if (isSuccessfulOutcome(idea)) acc[key].successful += 1;
+      return acc;
+    },
+    {} as Record<string, ImplStats>
+  );
 
-  // Sort departments by performance
-  const sortedDepartments = Object.entries(departmentPerformance)
-    .sort(([,a], [,b]) => b.successRate - a.successRate);
-
-  // Weekly trend data
-  const weeklyData = filteredIdeas.reduce((acc, idea) => {
-    const date = new Date(idea.submissionDate);
-    const weekKey = `${date.getFullYear()}-W${String(Math.ceil(date.getDate() / 7)).padStart(2, '0')}`;
-    if (!acc[weekKey]) {
-      acc[weekKey] = { 
-        total: 0, 
-        'Đề xuất mới': 0, 
-        'Xem xét': 0, 
-        'Phê duyệt': 0, 
-        'Phản hồi phê duyệt': 0, 
-        'Đang triển khai': 0, 
-        'Lập báo cáo A3': 0, 
-        'Phê duyệt khen thưởng': 0, 
-        'Đã khen thưởng': 0, 
-        'Không đạt': 0 
-      };
-    }
-    acc[weekKey].total++;
-    acc[weekKey][(idea as any).implementationStatus as keyof typeof acc[typeof weekKey]]++;
-    return acc;
-  }, {} as Record<string, { 
-    total: number; 
-    'Đề xuất mới': number; 
-    'Xem xét': number; 
-    'Phê duyệt': number; 
-    'Phản hồi phê duyệt': number; 
-    'Đang triển khai': number; 
-    'Lập báo cáo A3': number; 
-    'Phê duyệt khen thưởng': number; 
-    'Đã khen thưởng': number; 
-    'Không đạt': number 
-  }>);
-
-  const weeklyLabels = Object.keys(weeklyData).sort();
-  const weeklyTotals = weeklyLabels.map(label => weeklyData[label].total);
-
-  // Monthly implementation success comparison
-  const monthlyPerformance = filteredIdeas.reduce((acc, idea) => {
-    const date = new Date(idea.submissionDate);
-    const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-    if (!acc[monthKey]) {
-      acc[monthKey] = { successful: 0, failed: 0 } as any;
-    }
-    if (isSuccessful((idea as any).implementationStatus)) acc[monthKey].successful++;
-    if ((idea as any).implementationStatus === 'Không đạt') acc[monthKey].failed++;
-    return acc;
-  }, {} as Record<string, { successful: number; failed: number }>);
-
-  const monthlyLabels = Object.keys(monthlyPerformance).sort();
-  const monthlySuccessRates = monthlyLabels.map(label => {
-    const data = monthlyPerformance[label];
-    const numerator = data.successful;
-    const denominator = data.successful + data.failed;
-    return denominator > 0 ? (numerator / denominator) * 100 : 0;
-  });
-
-  // Derived implementation aggregates for rankings and rates (using ALL ideas, not filtered by time)
-  type ImplStats = { total: number; approved: number; deploying: number; implemented: number; implementedFinal: number; successful: number };
-
-  const deptImplStats: Record<string, ImplStats> = ideas.reduce((acc, idea) => {
-    const key = idea.department || 'Khác';
-    if (!acc[key]) acc[key] = { total: 0, approved: 0, deploying: 0, implemented: 0, implementedFinal: 0, successful: 0 } as ImplStats;
-    acc[key].total += 1;
-    // 'approved' legacy status maps to TRIEN_KHAI in new enum
-    const ideaStatus: any = idea.status;
-    if (ideaStatus === 'approved' || ideaStatus === IdeaStatus.TRIEN_KHAI) acc[key].approved += 1;
-    if (isDeploying((idea as any).implementationStatus)) acc[key].deploying += 1;
-    if (isImplemented((idea as any).implementationStatus)) acc[key].implemented += 1;
-    if (isImplementedFinal((idea as any).implementationStatus)) acc[key].implementedFinal += 1;
-    if (isSuccessful((idea as any).implementationStatus)) acc[key].successful += 1;
-    return acc;
-  }, {} as Record<string, ImplStats>);
-
-  const userImplStats: Record<string, ImplStats> = filteredIdeas.reduce((acc, idea) => {
-    const key = idea.fullName || 'Không rõ';
-    if (!acc[key]) acc[key] = { total: 0, approved: 0, deploying: 0, implemented: 0, implementedFinal: 0, successful: 0 } as ImplStats;
-    acc[key].total += 1;
-    // 'approved' legacy status maps to TRIEN_KHAI in new enum
-    const ideaStatus: any = idea.status;
-    if (ideaStatus === 'approved' || ideaStatus === IdeaStatus.TRIEN_KHAI) acc[key].approved += 1;
-    if (isDeploying((idea as any).implementationStatus)) acc[key].deploying += 1;
-    if (isImplemented((idea as any).implementationStatus)) acc[key].implemented += 1;
-    if (isImplementedFinal((idea as any).implementationStatus)) acc[key].implementedFinal += 1;
-    if (isSuccessful((idea as any).implementationStatus)) acc[key].successful += 1;
-    return acc;
-  }, {} as Record<string, ImplStats>);
-
-  // Department implementation stats for ranking table (using filtered ideas - affected by time filter)
-  const deptImplStatsFiltered: Record<string, ImplStats> = filteredIdeas.reduce((acc, idea) => {
-    const key = idea.department || 'Khác';
-    if (!acc[key]) acc[key] = { total: 0, approved: 0, deploying: 0, implemented: 0, implementedFinal: 0, successful: 0 } as ImplStats;
-    acc[key].total += 1;
-    // 'approved' legacy status maps to TRIEN_KHAI in new enum
-    const ideaStatus: any = idea.status;
-    if (ideaStatus === 'approved' || ideaStatus === IdeaStatus.TRIEN_KHAI) acc[key].approved += 1;
-    if (isDeploying((idea as any).implementationStatus)) acc[key].deploying += 1;
-    if (isImplemented((idea as any).implementationStatus)) acc[key].implemented += 1;
-    if (isImplementedFinal((idea as any).implementationStatus)) acc[key].implementedFinal += 1;
-    if (isSuccessful((idea as any).implementationStatus)) acc[key].successful += 1;
-    return acc;
-  }, {} as Record<string, ImplStats>);
-
-  const topDeptImpl: Array<[string, ImplStats]> = (Object.entries(deptImplStats) as Array<[string, ImplStats]>)
-    .sort(([,a],[,b]) => b.implementedFinal - a.implementedFinal)
-    .slice(0, 10);
-  // Removed topUserImpl; sorting and slicing handled dynamically in render
-
-  // Chart configurations (Quality section)
-  // 1) Department Approval Rate = approved / total (sorted by rate desc)
-  const departmentsForApprovalRate = (Object.entries(deptImplStats) as Array<[string, ImplStats]>)
-    .sort(([,a],[,b]) => {
-      const rateA = (a.total || 0) > 0 ? a.approved / a.total : 0;
-      const rateB = (b.total || 0) > 0 ? b.approved / b.total : 0;
-      return rateB - rateA; // desc by rate
+  const departmentsForApprovalRate = Object.entries(deptImplStatsFiltered)
+    .sort(([, a], [, b]) => {
+      const rateA = a.total > 0 ? a.approved / a.total : 0;
+      const rateB = b.total > 0 ? b.approved / b.total : 0;
+      return rateB - rateA;
     })
     .slice(0, 8);
+
   const departmentApprovalRateData = {
-    labels: departmentsForApprovalRate.map(([dept]) => 
-      dept.length > 15 ? dept.substring(0, 15) + '...' : dept
+    labels: departmentsForApprovalRate.map(([dept]) =>
+      dept.length > 22 ? dept.substring(0, 22) + '…' : dept
     ),
     datasets: [
       {
-        label: 'Tỷ lệ ý tưởng được triển khai (%)',
-        data: departmentsForApprovalRate.map(([, d]) => {
-          const total = (d as any).total || 0;
-          const approved = (d as any).approved || 0;
-          return total > 0 ? ((approved / total) * 100).toFixed(1) : '0.0';
-        }),
-        backgroundColor: '#1976d2',
-        borderColor: '#1565c0',
-        borderWidth: 1
-      }
-    ]
+        label: 'Tỷ lệ duyệt triển khai (%)',
+        data: departmentsForApprovalRate.map(([, d]) =>
+          d.total > 0 ? Number(((d.approved / d.total) * 100).toFixed(1)) : 0
+        ),
+        backgroundColor: VICO_CHART_PALETTE.primary,
+        maxBarThickness: 24,
+      },
+    ],
   };
 
-  // 2) Department Implemented per Approved Rate = implementedFinal / approved (sorted by rate desc)
-  const departmentsForImplPerApproved = (Object.entries(deptImplStats) as Array<[string, ImplStats]>)
-    .sort(([,a],[,b]) => {
-      const rateA = (a.approved || 0) > 0 ? a.implementedFinal / a.approved : 0;
-      const rateB = (b.approved || 0) > 0 ? b.implementedFinal / b.approved : 0;
-      return rateB - rateA; // desc by rate
+  const departmentsForImplPerApproved = Object.entries(deptImplStatsFiltered)
+    .sort(([, a], [, b]) => {
+      const rateA = computeCompletionOnApprovedRate(a.implementedFinal, a.approved);
+      const rateB = computeCompletionOnApprovedRate(b.implementedFinal, b.approved);
+      return rateB - rateA;
     })
     .slice(0, 8);
+
   const departmentImplementedPerApprovedRateData = {
-    labels: departmentsForImplPerApproved.map(([dept]) => 
-      dept.length > 15 ? dept.substring(0, 15) + '...' : dept
+    labels: departmentsForImplPerApproved.map(([dept]) =>
+      dept.length > 22 ? dept.substring(0, 22) + '…' : dept
     ),
     datasets: [
       {
-        label: 'Tỷ lệ ý tưởng đang triển khai (%)',
-        data: departmentsForImplPerApproved.map(([, d]) => {
-          const approved = (d as any).approved || 0;
-          const implementedFinal = (d as any).implementedFinal || 0;
-          return approved > 0 ? ((implementedFinal / approved) * 100).toFixed(1) : '0.0';
-        }),
-        backgroundColor: '#43A047',
-        borderColor: '#2E7D32',
-        borderWidth: 1
-      }
-    ]
+        label: 'Tỷ lệ hoàn tất trên số duyệt (%)',
+        data: departmentsForImplPerApproved.map(([, d]) =>
+          Number(computeCompletionOnApprovedRate(d.implementedFinal, d.approved).toFixed(1))
+        ),
+        backgroundColor: VICO_CHART_PALETTE.teal,
+        maxBarThickness: 24,
+      },
+    ],
   };
 
-  // Department total counts (quantity-focused) - using FILTERED ideas (affected by time filter)
-  const departmentPerformanceFiltered = filteredIdeas.reduce((acc, idea) => {
-    const dept = idea.department || 'Khác';
-    if (!acc[dept]) {
-      acc[dept] = {
-        total: 0,
-        implemented: 0,
-        successful: 0,
-        successRate: 0
-      } as any;
-    }
-    acc[dept].total++;
-    if (isImplemented((idea as any).implementationStatus)) acc[dept].implemented++;
-    if (isSuccessful((idea as any).implementationStatus)) acc[dept].successful++;
-    return acc;
-  }, {} as Record<string, { total: number; implemented: number; successful: number; successRate: number }>);
-
-  const sortedDepartmentsByTotal = Object.entries(departmentPerformanceFiltered)
-    .sort(([,a], [,b]) => b.total - a.total);
+  const sortedDepartmentsByTotal = Object.entries(deptImplStatsFiltered)
+    .sort(([, a], [, b]) => b.total - a.total)
+    .slice(0, 8);
 
   const departmentTotalCountData = {
-    labels: sortedDepartmentsByTotal.slice(0, 8).map(([dept]) =>
-      dept.length > 15 ? dept.substring(0, 15) + '...' : dept
+    labels: sortedDepartmentsByTotal.map(([dept]) =>
+      dept.length > 22 ? dept.substring(0, 22) + '…' : dept
     ),
     datasets: [
       {
         label: 'Tổng số ý tưởng',
-        data: sortedDepartmentsByTotal.slice(0, 8).map(([, data]) => data.total),
-        backgroundColor: '#42A5F5',
-        borderColor: '#1E88E5',
-        borderWidth: 1
-      }
-    ]
+        data: sortedDepartmentsByTotal.map(([, data]) => data.total),
+        backgroundColor: VICO_CHART_PALETTE.blue,
+        maxBarThickness: 24,
+      },
+    ],
   };
 
-  // Department idea share over total company ideas (percentage)
-  const departmentsByIdeaShare = Object.entries(departmentPerformance)
-    .map(([dept, data]) => ({ dept, share: totalIdeas > 0 ? (data.total / totalIdeas) * 100 : 0 }))
+  const departmentsByIdeaShare = Object.entries(deptImplStatsFiltered)
+    .map(([dept, data]) => ({
+      dept,
+      share: totalIdeas > 0 ? (data.total / totalIdeas) * 100 : 0,
+    }))
     .sort((a, b) => b.share - a.share)
     .slice(0, 8);
 
   const departmentIdeaShareData = {
     labels: departmentsByIdeaShare.map(({ dept }) =>
-      dept.length > 15 ? dept.substring(0, 15) + '...' : dept
+      dept.length > 22 ? dept.substring(0, 22) + '…' : dept
     ),
     datasets: [
       {
-        label: 'Tỷ lệ đóng góp ý tưởng (%)',
+        label: 'Tỷ trọng đóng góp (%)',
         data: departmentsByIdeaShare.map(({ share }) => Number(share.toFixed(1))),
-        backgroundColor: '#7E57C2',
-        borderColor: '#5E35B1',
-        borderWidth: 1
-      }
-    ]
+        backgroundColor: VICO_CHART_PALETTE.indigo,
+        maxBarThickness: 24,
+      },
+    ],
   };
 
-  const weeklyTrendData = {
-    labels: weeklyLabels.map(label => `Tuần ${label.split('-W')[1]}`),
-    datasets: [
-      {
-        label: 'Số ý tưởng',
-        data: weeklyTotals,
-        borderColor: '#4CAF50',
-        backgroundColor: 'rgba(76, 175, 80, 0.1)',
-        fill: true,
-        tension: 0.4
-      }
-    ]
-  };
-
-  const monthlySuccessRateData = {
-    labels: monthlyLabels.map(label => {
-      const [year, month] = label.split('-');
-      return `${month}/${year}`;
-    }),
-    datasets: [
-      {
-        label: 'Tỷ lệ triển khai thành công (%)',
-        data: monthlySuccessRates,
-        borderColor: '#4CAF50',
-        backgroundColor: 'rgba(76, 175, 80, 0.1)',
-        fill: true,
-        tension: 0.4
-      }
-    ]
-  };
-
-  const statusDistributionData = {
-    labels: ['Đề xuất mới', 'Xem xét', 'Phê duyệt', 'Phản hồi phê duyệt', 'Đang triển khai', 'Lập báo cáo A3', 'Phê duyệt khen thưởng', 'Đã khen thưởng', 'Không đạt'],
-    datasets: [
-      {
-        data: [newIdeas, reviewingIdeas, approvedIdeas, feedbackIdeas, implementingIdeas, a3Ideas, rewardApprovedIdeas, rewardedIdeas, failedIdeas],
-        backgroundColor: [
-          '#2196F3',
-          '#FF9800',
-          '#4CAF50',
-          '#9C27B0',
-          '#00BCD4',
-          '#795548',
-          '#607D8B',
-          '#2E7D32',
-          '#F44336'
-        ],
-        borderColor: [
-          '#1976D2',
-          '#F57C00',
-          '#2E7D32',
-          '#7B1FA2',
-          '#0097A7',
-          '#5D4037',
-          '#455A64',
-          '#1B5E20',
-          '#D32F2F'
-        ],
-        borderWidth: 2
-      }
-    ]
-  };
-
-  // Monthly counts with sliding window (12 months)
-  const [monthChartOffset, setMonthChartOffset] = useState(0); // 0 = latest 12 months
+  // Monthly counts with 12-month sliding window (grouped by Vietnam Year-Month)
+  const [monthChartOffset, setMonthChartOffset] = useState(0);
 
   const { allMonths, allMonthlyCounts } = React.useMemo(() => {
     if (ideas.length === 0) {
-      const now = new Date();
-      const year = now.getFullYear();
-      const months = Array.from({length: 12}, (_, i) => `${String(i+1).padStart(2, '0')}/${year}`);
-      return { allMonths: months, allMonthlyCounts: new Array(12).fill(0) };
+      return { allMonths: [] as string[], allMonthlyCounts: [] as number[] };
     }
 
-    const timestamps = ideas.map(i => new Date(i.submissionDate).getTime());
-    const minTs = Math.min(...timestamps);
-    const minDate = new Date(minTs);
-    const now = new Date();
-    
-    const months: string[] = [];
-    let current = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
-    const end = new Date(now.getFullYear(), now.getMonth(), 1);
-    
-    // Ensure we cover up to current month
-    if (current > end) {
-       current = new Date(end.getFullYear(), end.getMonth(), 1);
+    const countsMap: Record<string, number> = {};
+    const ymList: string[] = [];
+    ideas.forEach(i => {
+      const ym = toVietnamYearMonth(i.submissionDate);
+      if (!ym) return;
+      ymList.push(ym);
+      const [y, m] = ym.split('-');
+      const key = `${m}/${y}`;
+      countsMap[key] = (countsMap[key] || 0) + 1;
+    });
+
+    if (ymList.length === 0) {
+      return { allMonths: [] as string[], allMonthlyCounts: [] as number[] };
     }
+
+    ymList.sort();
+    const [minY, minM] = ymList[0].split('-').map(Number);
+    const todayYm = toVietnamYearMonth(new Date());
+    const [endY, endM] = todayYm.split('-').map(Number);
+
+    const months: string[] = [];
+    let current = new Date(minY, minM - 1, 1);
+    const end = new Date(endY, endM - 1, 1);
+    if (current > end) current = new Date(endY, endM - 1, 1);
 
     while (current <= end) {
       const m = String(current.getMonth() + 1).padStart(2, '0');
@@ -544,25 +385,15 @@ const AdvancedStatistics: React.FC<AdvancedStatisticsProps> = ({
       current.setMonth(current.getMonth() + 1);
     }
 
-    // Count ideas per month
-    const countsMap: Record<string, number> = {};
-    ideas.forEach(i => {
-      const d = new Date(i.submissionDate);
-      const key = `${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
-      countsMap[key] = (countsMap[key] || 0) + 1;
-    });
-
-    const counts = months.map(m => countsMap[m] || 0);
-    return { allMonths: months, allMonthlyCounts: counts };
+    return { allMonths: months, allMonthlyCounts: months.map(m => countsMap[m] || 0) };
   }, [ideas]);
 
   const monthsToShow = 12;
   const maxOffset = Math.max(0, allMonths.length - monthsToShow);
   const effectiveOffset = Math.min(monthChartOffset, maxOffset);
-  
   const startIndex = Math.max(0, allMonths.length - monthsToShow - effectiveOffset);
   const endIndex = Math.min(allMonths.length, startIndex + monthsToShow);
-  
+
   const visibleMonthLabels = allMonths.slice(startIndex, endIndex);
   const visibleMonthlyCounts = allMonthlyCounts.slice(startIndex, endIndex);
 
@@ -572,127 +403,105 @@ const AdvancedStatistics: React.FC<AdvancedStatisticsProps> = ({
       {
         label: 'Số ý tưởng theo tháng',
         data: visibleMonthlyCounts,
-        backgroundColor: '#42A5F5',
-        borderColor: '#1E88E5',
-        borderWidth: 1
-      }
-    ]
+        backgroundColor: VICO_CHART_PALETTE.primary,
+        maxBarThickness: 28,
+      },
+    ],
   };
-
-  const handlePrevMonths = () => {
-    setMonthChartOffset(prev => Math.min(maxOffset, prev + 1));
-  };
-
-  const handleNextMonths = () => {
-    setMonthChartOffset(prev => Math.max(0, prev - 1));
-  };
-
 
   // Value-based statistics
   const departmentBenefitValue = filteredIdeas.reduce((acc, idea) => {
     const dept = idea.department || 'Khác';
-    if (!acc[dept]) {
-      acc[dept] = 0;
-    }
-    acc[dept] += (idea as any).benefitValue || 0;
+    acc[dept] = (acc[dept] || 0) + (Number((idea as any).benefitValue) || 0);
     return acc;
   }, {} as Record<string, number>);
 
   const departmentRewardAmount = filteredIdeas.reduce((acc, idea) => {
     const dept = idea.department || 'Khác';
-    if (!acc[dept]) {
-      acc[dept] = 0;
-    }
-    acc[dept] += (idea as any).rewardAmount || 0;
+    acc[dept] = (acc[dept] || 0) + (Number((idea as any).rewardAmount) || 0);
     return acc;
   }, {} as Record<string, number>);
 
-  const userRewardAmount = filteredIdeas.reduce((acc, idea) => {
-    const user = idea.fullName || 'Không rõ';
-    if (!acc[user]) {
-      acc[user] = {
-        name: user,
-        department: idea.department || 'Khác',
-        totalReward: 0,
-        totalBenefit: 0
-      };
-    }
-    acc[user].totalReward += (idea as any).rewardAmount || 0;
-    acc[user].totalBenefit += (idea as any).benefitValue || 0;
-    return acc;
-  }, {} as Record<string, { name: string; department: string; totalReward: number; totalBenefit: number }>);
+  const userRewardAmount = filteredIdeas.reduce(
+    (acc, idea) => {
+      const user = normalizeProposerName(idea.fullName);
+      if (!acc[user]) {
+        acc[user] = {
+          name: user,
+          department: idea.department || 'Khác',
+          totalReward: 0,
+          totalBenefit: 0,
+        };
+      }
+      acc[user].totalReward += Number((idea as any).rewardAmount) || 0;
+      acc[user].totalBenefit += Number((idea as any).benefitValue) || 0;
+      return acc;
+    },
+    {} as Record<string, { name: string; department: string; totalReward: number; totalBenefit: number }>
+  );
 
-  // Top departments by benefit value
   const topDeptByBenefit = Object.entries(departmentBenefitValue)
-    .sort(([,a], [,b]) => b - a)
+    .sort(([, a], [, b]) => b - a)
     .slice(0, 8);
 
   const topDeptByReward = Object.entries(departmentRewardAmount)
-    .sort(([,a], [,b]) => b - a)
+    .sort(([, a], [, b]) => b - a)
     .slice(0, 8);
 
   const topUsersByReward = Object.values(userRewardAmount)
     .sort((a, b) => b.totalReward - a.totalReward)
     .slice(0, 10);
 
-  // Monthly reward amount data
   const monthlyRewardData = filteredIdeas.reduce((acc, idea) => {
-    const date = new Date(idea.submissionDate);
-    const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-    if (!acc[monthKey]) {
-      acc[monthKey] = 0;
-    }
-    acc[monthKey] += (idea as any).rewardAmount || 0;
+    const monthKey = toVietnamYearMonth(idea.submissionDate);
+    if (!monthKey) return acc;
+    acc[monthKey] = (acc[monthKey] || 0) + (Number((idea as any).rewardAmount) || 0);
     return acc;
   }, {} as Record<string, number>);
 
   const monthlyRewardLabels = Object.keys(monthlyRewardData).sort();
   const monthlyRewardAmounts = monthlyRewardLabels.map(label => monthlyRewardData[label]);
 
-  // Chart data for value-based charts
   const departmentBenefitChartData = {
-    labels: topDeptByBenefit.map(([dept]) => 
-      dept.length > 15 ? dept.substring(0, 15) + '...' : dept
+    labels: topDeptByBenefit.map(([dept]) =>
+      dept.length > 22 ? dept.substring(0, 22) + '…' : dept
     ),
     datasets: [
       {
-        label: 'Giá trị làm lợi (VND)',
-        data: topDeptByBenefit.map(([, value]) => value / 1000000), // Convert to millions
-        backgroundColor: '#4CAF50',
-        borderColor: '#2E7D32',
-        borderWidth: 1
-      }
-    ]
+        label: 'Giá trị làm lợi (Triệu đ)',
+        data: topDeptByBenefit.map(([, value]) => Number((value / 1000000).toFixed(2))),
+        backgroundColor: VICO_CHART_PALETTE.emerald,
+        maxBarThickness: 24,
+      },
+    ],
   };
 
   const departmentRewardChartData = {
-    labels: topDeptByReward.map(([dept]) => 
-      dept.length > 15 ? dept.substring(0, 15) + '...' : dept
+    labels: topDeptByReward.map(([dept]) =>
+      dept.length > 22 ? dept.substring(0, 22) + '…' : dept
     ),
     datasets: [
       {
-        label: 'Tiền thưởng (VND)',
-        data: topDeptByReward.map(([, value]) => value / 1000000), // Convert to millions
-        backgroundColor: '#FF9800',
-        borderColor: '#F57C00',
-        borderWidth: 1
-      }
-    ]
+        label: 'Tiền thưởng (Triệu đ)',
+        data: topDeptByReward.map(([, value]) => Number((value / 1000000).toFixed(2))),
+        backgroundColor: VICO_CHART_PALETTE.amber,
+        maxBarThickness: 24,
+      },
+    ],
   };
 
   const userRewardChartData = {
-    labels: topUsersByReward.map(user => 
-      user.name.length > 20 ? user.name.substring(0, 20) + '...' : user.name
+    labels: topUsersByReward.map(user =>
+      user.name.length > 22 ? user.name.substring(0, 22) + '…' : user.name
     ),
     datasets: [
       {
-        label: 'Tiền thưởng (VND)',
-        data: topUsersByReward.map(user => user.totalReward / 1000000), // Convert to millions
-        backgroundColor: '#9C27B0',
-        borderColor: '#7B1FA2',
-        borderWidth: 1
-      }
-    ]
+        label: 'Tiền thưởng (Triệu đ)',
+        data: topUsersByReward.map(user => Number((user.totalReward / 1000000).toFixed(2))),
+        backgroundColor: VICO_CHART_PALETTE.primary,
+        maxBarThickness: 22,
+      },
+    ],
   };
 
   const monthlyRewardChartData = {
@@ -702,39 +511,20 @@ const AdvancedStatistics: React.FC<AdvancedStatisticsProps> = ({
     }),
     datasets: [
       {
-        label: 'Tổng tiền thưởng (VND)',
-        data: monthlyRewardAmounts.map(amount => amount / 1000000), // Convert to millions
-        backgroundColor: '#2196F3',
-        borderColor: '#1976D2',
-        borderWidth: 1
-      }
-    ]
-  };
-
-  
-
-  const chartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        position: 'top' as const,
+        label: 'Tổng tiền thưởng (Triệu đ)',
+        data: monthlyRewardAmounts.map(amount => Number((amount / 1000000).toFixed(2))),
+        backgroundColor: VICO_CHART_PALETTE.sky,
+        maxBarThickness: 28,
       },
-    },
+    ],
   };
 
-  const pieOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        position: 'bottom' as const,
-      },
-    },
-  };
+  const moneyVerticalOptions = createVerticalBarOptions({ ySuffix: 'M' });
+  const moneyHorizontalOptions = createHorizontalBarOptions({ xSuffix: 'M' });
+  const countVerticalOptions = createVerticalBarOptions();
+  const countHorizontalOptions = createHorizontalBarOptions();
+  const percentHorizontalOptions = createHorizontalBarOptions({ xSuffix: '%' });
 
-  // Sort state for Department Ranking Table (default: by total desc)
-  type DeptSortKey = 'department' | 'total' | 'approved' | 'deploying' | 'implemented' | 'successful' | 'rate';
   const [deptOrderBy, setDeptOrderBy] = useState<DeptSortKey>('total');
   const [deptOrder, setDeptOrder] = useState<'asc' | 'desc'>('desc');
 
@@ -743,7 +533,7 @@ const AdvancedStatistics: React.FC<AdvancedStatisticsProps> = ({
       setDeptOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setDeptOrderBy(key);
-      setDeptOrder('asc');
+      setDeptOrder('desc');
     }
   };
 
@@ -754,34 +544,33 @@ const AdvancedStatistics: React.FC<AdvancedStatisticsProps> = ({
       case 'department':
         return deptA.localeCompare(deptB);
       case 'total':
-        return (dataA.total || 0) - (dataB.total || 0);
+        return dataA.total - dataB.total;
       case 'approved':
-        return (dataA.approved || 0) - (dataB.approved || 0);
+        return dataA.approved - dataB.approved;
       case 'deploying':
-        return (dataA.deploying || 0) - (dataB.deploying || 0);
+        return dataA.deploying - dataB.deploying;
       case 'implemented':
-        return (dataA.implemented || 0) - (dataB.implemented || 0);
+        return dataA.implemented - dataB.implemented;
       case 'successful':
-        return (dataA.successful || 0) - (dataB.successful || 0);
+        return dataA.successful - dataB.successful;
       case 'rate': {
-        const rateA = (dataA.approved > 0 ? dataA.implementedFinal / dataA.approved : 0);
-        const rateB = (dataB.approved > 0 ? dataB.implementedFinal / dataB.approved : 0);
+        const rateA = dataA.total > 0 ? dataA.successful / dataA.total : 0;
+        const rateB = dataB.total > 0 ? dataB.successful / dataB.total : 0;
         return rateA - rateB;
       }
     }
   };
 
-  // Sort state for User Ranking Table (default: by success rate desc)
-  type UserSortKey = 'name' | 'total' | 'approved' | 'deploying' | 'implemented' | 'successful' | 'rate';
   const [userOrderBy, setUserOrderBy] = useState<UserSortKey>('total');
   const [userOrder, setUserOrder] = useState<'asc' | 'desc'>('desc');
+  const [showAllUsers, setShowAllUsers] = useState(false);
 
   const handleUserSort = (key: UserSortKey) => {
     if (userOrderBy === key) {
       setUserOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setUserOrderBy(key);
-      setUserOrder('asc');
+      setUserOrder('desc');
     }
   };
 
@@ -792,786 +581,722 @@ const AdvancedStatistics: React.FC<AdvancedStatisticsProps> = ({
       case 'name':
         return nameA.localeCompare(nameB);
       case 'total':
-        return (dataA.total || 0) - (dataB.total || 0);
+        return dataA.total - dataB.total;
       case 'approved':
-        return (dataA.approved || 0) - (dataB.approved || 0);
+        return dataA.approved - dataB.approved;
       case 'deploying':
-        return (dataA.deploying || 0) - (dataB.deploying || 0);
+        return dataA.deploying - dataB.deploying;
       case 'implemented':
-        return (dataA.implemented || 0) - (dataB.implemented || 0);
+        return dataA.implemented - dataB.implemented;
       case 'successful':
-        return (dataA.successful || 0) - (dataB.successful || 0);
+        return dataA.successful - dataB.successful;
       case 'rate': {
-        const rateA = (dataA.approved > 0 ? dataA.implementedFinal / dataA.approved : 0);
-        const rateB = (dataB.approved > 0 ? dataB.implementedFinal / dataB.approved : 0);
+        const rateA = computeCompletionOnApprovedRate(dataA.implementedFinal, dataA.approved);
+        const rateB = computeCompletionOnApprovedRate(dataB.implementedFinal, dataB.approved);
         return rateA - rateB;
       }
     }
   };
 
-  // Toggle to expand/collapse personal ranking list
-  const [showAllUsers, setShowAllUsers] = useState(false);
+  const renderRankBadge = (index: number) => (
+    <Box
+      component="span"
+      sx={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: 24,
+        height: 24,
+        borderRadius: '6px',
+        fontSize: '0.75rem',
+        fontWeight: 700,
+        fontVariantNumeric: 'tabular-nums',
+        bgcolor: index < 3 ? '#EFF6FF' : '#F1F5F9',
+        color: index < 3 ? '#1D4ED8' : '#64748B',
+        border: index < 3 ? '1px solid #BFDBFE' : '1px solid #E2E8F0',
+      }}
+    >
+      {index + 1}
+    </Box>
+  );
+
+  const tableHeadCellSx = {
+    bgcolor: '#F8FAFC',
+    color: '#475569',
+    fontWeight: 600,
+    fontSize: '0.75rem',
+    borderBottom: '1px solid #E2E8F0',
+    py: 1.25,
+    whiteSpace: 'nowrap',
+    fontFamily: CHART_FONT_FAMILY,
+  };
+
+  const numericCellSx = {
+    fontVariantNumeric: 'tabular-nums',
+    fontSize: '0.8125rem',
+    color: '#334155',
+    py: 1.15,
+    borderBottom: '1px solid #F1F5F9',
+  };
+
+  const sortedDeptEntries = Object.entries(deptImplStatsFiltered).sort((a, b) => {
+    const cmp = getDeptComparator(deptOrderBy)(a, b);
+    return deptOrder === 'asc' ? cmp : -cmp;
+  });
+
+  const sortedUsersEntries = Object.entries(userImplStats).sort((a, b) => {
+    const cmp = getUserComparator(userOrderBy)(a, b);
+    return userOrder === 'asc' ? cmp : -cmp;
+  });
 
   return (
-    <Container maxWidth="xl" sx={{ py: 2 }}>
-      <Grid container spacing={3}>
-        {/* SECTION: Số lượng */}
-        <Grid item xs={12}>
-          <Typography variant="h5" sx={{ fontWeight: 'bold', mt: 1 }}>Số lượng</Typography>
-        </Grid>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+      {/* SECTION 1: Sản lượng & Bảng xếp hạng */}
+      <Box>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#0F172A', mb: 0.25 }}>
+          Phân tích chuyên sâu: Sản lượng &amp; Bảng xếp hạng triển khai
+        </Typography>
+        <Typography variant="caption" sx={{ color: '#64748B' }}>
+          Nhấp vào cột biểu đồ hoặc từng dòng xếp hạng để mở danh sách chi tiết tương ứng
+        </Typography>
+      </Box>
 
+      <Grid container spacing={2.5}>
         {/* Monthly Counts (Bar) */}
         <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', mb: 1 }}>
-              <IconButton 
-                onClick={handlePrevMonths} 
-                disabled={effectiveOffset >= maxOffset}
-                size="small"
-              >
-                <NavigateBefore />
-              </IconButton>
-              <Typography variant="h6" sx={{ fontWeight: 'bold', mx: 2 }}>
-                Số ý tưởng theo từng tháng
+          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 370, display: 'flex', flexDirection: 'column' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A' }}>
+                Số ý tưởng theo từng tháng (12 tháng)
               </Typography>
-              <IconButton 
-                onClick={handleNextMonths} 
-                disabled={effectiveOffset <= 0}
-                size="small"
-              >
-                <NavigateNext />
-              </IconButton>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <IconButton
+                  onClick={() => setMonthChartOffset(prev => Math.min(maxOffset, prev + 1))}
+                  disabled={effectiveOffset >= maxOffset}
+                  size="small"
+                  aria-label="Các tháng trước"
+                >
+                  <NavigateBefore fontSize="small" />
+                </IconButton>
+                <IconButton
+                  onClick={() => setMonthChartOffset(prev => Math.max(0, prev - 1))}
+                  disabled={effectiveOffset <= 0}
+                  size="small"
+                  aria-label="Các tháng sau"
+                >
+                  <NavigateNext fontSize="small" />
+                </IconButton>
+              </Box>
             </Box>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Bar 
-                ref={monthlyCountBarRef}
-                data={monthlyCountBarData} 
-                options={chartOptions}
-                onClick={(event) => {
-                  const chart = monthlyCountBarRef.current;
-                  if (!chart) return;
-                  const elements = getElementAtEvent(chart, event);
-                  if (!elements || elements.length === 0) return;
-                  const index = (elements[0] as any).index as number;
-                  const monthLabel = visibleMonthLabels[index];
-                  if (monthLabel) {
-                    const [month, year] = monthLabel.split('/');
-                    const startDate = `${year}-${month}-01`;
-                    const endDate = new Date(parseInt(year), parseInt(month), 0).toISOString().split('T')[0];
-                    const query = buildQuery({ dateFrom: startDate, dateTo: endDate });
-                    navigateToAdmin(query);
-                  }
-                }}
-              />
-            </Box>
+            {visibleMonthLabels.length === 0 ? (
+              <EmptyChartPlaceholder />
+            ) : (
+              <Box sx={{ flex: 1, minHeight: 0 }}>
+                <Bar
+                  ref={monthlyCountBarRef}
+                  data={monthlyCountBarData}
+                  options={countVerticalOptions}
+                  onClick={event => {
+                    const chart = monthlyCountBarRef.current;
+                    if (!chart) return;
+                    const elements = getElementAtEvent(chart, event);
+                    if (!elements || elements.length === 0) return;
+                    const index = (elements[0] as any).index as number;
+                    const monthLabel = visibleMonthLabels[index];
+                    if (monthLabel) {
+                      const [month, year] = monthLabel.split('/');
+                      const startDate = `${year}-${month}-01`;
+                      const endDate = formatLocalDate(
+                        new Date(parseInt(year, 10), parseInt(month, 10), 0)
+                      );
+                      navigateToAdmin(buildQuery({ dateFrom: startDate, dateTo: endDate }));
+                    }
+                  }}
+                />
+              </Box>
+            )}
           </Card>
         </Grid>
 
-        {/* Yearly Distribution (Pie) */}
-        {/* <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Typography variant="h6" gutterBottom align="center" sx={{ fontWeight: 'bold' }}>
-              Phân bố ý tưởng trong năm (Theo tháng)
-            </Typography>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Doughnut data={yearlyDistributionPie} options={pieOptions} />
-            </Box>
-          </Card>
-        </Grid> */}
-
-        {/* Weekly Trend Chart */}
-        {/* <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Typography variant="h6" gutterBottom align="center" sx={{ fontWeight: 'bold' }}>
-              Xu hướng Theo Tuần
-            </Typography>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Line data={weeklyTrendData} options={chartOptions} />
-            </Box>
-          </Card>
-        </Grid> */}
-
-        {/* Department Total Counts */}
+        {/* Department Total Counts (Horizontal Bar) */}
         <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Typography variant="h6" gutterBottom align="center" sx={{ fontWeight: 'bold' }}>
-              Số lượng theo Phòng ban 
+          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 370, display: 'flex', flexDirection: 'column' }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
+              Sản lượng ý tưởng theo Phòng ban (Top 8)
             </Typography>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Bar 
-                ref={departmentTotalCountRef}
-                data={departmentTotalCountData} 
-                options={chartOptions}
-                onClick={(event) => {
-                  const chart = departmentTotalCountRef.current;
-                  if (!chart) return;
-                  const elements = getElementAtEvent(chart, event);
-                  if (!elements || elements.length === 0) return;
-                  const index = (elements[0] as any).index as number;
-                  const dept = sortedDepartmentsByTotal[index]?.[0];
-                  if (dept) {
-                    const query = buildQuery({ department: dept });
-                    navigateToAdmin(query);
-                  }
-                }}
-              />
-            </Box>
+            {sortedDepartmentsByTotal.length === 0 ? (
+              <EmptyChartPlaceholder />
+            ) : (
+              <Box sx={{ flex: 1, minHeight: 0 }}>
+                <Bar
+                  ref={departmentTotalCountRef}
+                  data={departmentTotalCountData}
+                  options={countHorizontalOptions}
+                  onClick={event => {
+                    const chart = departmentTotalCountRef.current;
+                    if (!chart) return;
+                    const elements = getElementAtEvent(chart, event);
+                    if (!elements || elements.length === 0) return;
+                    const index = (elements[0] as any).index as number;
+                    const dept = sortedDepartmentsByTotal[index]?.[0];
+                    if (dept) {
+                      navigateToAdmin(buildQuery({ department: dept }));
+                    }
+                  }}
+                />
+              </Box>
+            )}
           </Card>
         </Grid>
 
-        {/* Rankings by Department (Implementation) */}
-        {/* <Grid item xs={12} md={12}>
-          <Card elevation={3} sx={{ p: 3 }}>
-            <Typography variant="h6" gutterBottom sx={{ fontWeight: 'bold' }}>
-              Xếp hạng Phòng ban theo triển khai
-            </Typography>
-            <TableContainer component={Paper} sx={{ mt: 2 }}>
-              <Table>
-                <TableHead>
-                  <TableRow>
-                    <TableCell><strong>Xếp hạng</strong></TableCell>
-                    <TableCell><strong>Phòng ban</strong></TableCell>
-                    <TableCell align="center"><strong>Tổng số ý tưởng</strong></TableCell>
-                    <TableCell align="center"><strong>Được duyệt triển khai</strong></TableCell>
-                    <TableCell align="center"><strong>Đang triển khai</strong></TableCell>
-                    <TableCell align="center"><strong>Đã triển khai</strong></TableCell>
-                    <TableCell align="center"><strong>Triển khai thành công</strong></TableCell>
-                    <TableCell align="center"><strong>Tỷ lệ triển khai thành công</strong></TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {topDeptImpl.map(([dept, data], index) => (
-                    <TableRow 
-                      key={dept}
-                      sx={{ 
-                        cursor: 'pointer',
-                        '&:hover': { backgroundColor: '#f5f5f5' }
-                      }}
-                      onClick={() => {
-                        const query = buildQuery({ department: dept });
-                        navigateToAdmin(query);
-                      }}
-                    >
-                      <TableCell>
-                        <Chip label={index + 1} color={index < 3 ? 'primary' : 'default'} size="small" />
-                      </TableCell>
-                      <TableCell>
-                        <Typography variant="body2">
-                          {dept.length > 40 ? dept.substring(0, 40) + '...' : dept}
-                        </Typography>
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={(data as any).total} color="default" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={(data as any).approved} color="warning" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={(data as any).deploying} color="info" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={(data as any).implemented} color="primary" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={(data as any).successful} color="success" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Typography variant="body2" sx={{ fontWeight: 'bold' }}>
-                          {((data as any).approved > 0 ? ((data as any).implementedFinal / (data as any).approved) * 100 : 0).toFixed(1)}%
-                        </Typography>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          </Card>
-        </Grid> */}
-        
-        {/* Department Performance Table (sorted by total ideas desc) */}
+        {/* Department Performance Table */}
         <Grid item xs={12}>
-          <Card elevation={3} sx={{ p: 3 }}>
-            <Typography variant="h6" gutterBottom sx={{ fontWeight: 'bold' }}>
-              Bảng Xếp hạng Phòng ban 
-            </Typography>
-            <TableContainer component={Paper} sx={{ mt: 2 }}>
-              <Table>
-                <TableHead>
-                  <TableRow>
-                    <TableCell><strong>Xếp hạng</strong></TableCell>
-                    <TableCell sortDirection={deptOrderBy === 'department' ? deptOrder : false as any}>
-                      <TableSortLabel
-                        active={deptOrderBy === 'department'}
-                        direction={deptOrderBy === 'department' ? deptOrder : 'asc'}
-                        onClick={() => handleDeptSort('department')}
-                      >
-                        <strong>Phòng ban</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell align="center" sortDirection={deptOrderBy === 'total' ? deptOrder : false as any}>
-                      <TableSortLabel
-                        active={deptOrderBy === 'total'}
-                        direction={deptOrderBy === 'total' ? deptOrder : 'asc'}
-                        onClick={() => handleDeptSort('total')}
-                      >
-                        <strong>Tổng số ý tưởng</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell align="center" sortDirection={deptOrderBy === 'approved' ? deptOrder : false as any}>
-                      <TableSortLabel
-                        active={deptOrderBy === 'approved'}
-                        direction={deptOrderBy === 'approved' ? deptOrder : 'asc'}
-                        onClick={() => handleDeptSort('approved')}
-                      >
-                        <strong>Được duyệt triển khai</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell align="center" sortDirection={deptOrderBy === 'deploying' ? deptOrder : false as any}>
-                      <TableSortLabel
-                        active={deptOrderBy === 'deploying'}
-                        direction={deptOrderBy === 'deploying' ? deptOrder : 'asc'}
-                        onClick={() => handleDeptSort('deploying')}
-                      >
-                        <strong>Đang triển khai</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell align="center" sortDirection={deptOrderBy === 'implemented' ? deptOrder : false as any}>
-                      <TableSortLabel
-                        active={deptOrderBy === 'implemented'}
-                        direction={deptOrderBy === 'implemented' ? deptOrder : 'asc'}
-                        onClick={() => handleDeptSort('implemented')}
-                      >
-                        <strong>Đã triển khai</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell align="center" sortDirection={deptOrderBy === 'successful' ? deptOrder : false as any}>
-                      <TableSortLabel
-                        active={deptOrderBy === 'successful'}
-                        direction={deptOrderBy === 'successful' ? deptOrder : 'asc'}
-                        onClick={() => handleDeptSort('successful')}
-                      >
-                        <strong>Triển khai thành công</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {(Object.entries(deptImplStatsFiltered) as Array<[string, ImplStats]>)
-                    .sort((a,b) => {
-                      const cmp = getDeptComparator(deptOrderBy)(a,b);
-                      return deptOrder === 'asc' ? cmp : -cmp;
-                    })
-                    .map(([dept, data], index) => (
-                    <TableRow 
-                      key={dept}
-                      sx={{ 
-                        cursor: 'pointer',
-                        '&:hover': { backgroundColor: '#f5f5f5' }
-                      }}
-                      onClick={() => {
-                        const query = buildQuery({ 'department': dept });
-                        navigateToAdmin(query);
-                      }}
-                    >
-                      <TableCell>
-                        <Chip 
-                          label={index + 1} 
-                          color={index < 3 ? 'primary' : 'default'}
-                          size="small"
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Typography variant="body2">
-                          {dept.length > 40 ? dept.substring(0, 40) + '...' : dept}
-                        </Typography>
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={data.total} color="primary" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={data.approved} color="warning" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={data.deploying} color="info" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={data.implemented} color="primary" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={data.successful} color="success" size="small" />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          </Card>
-        </Grid>
-
-        {/* Rankings by Individual (Implementation) */}
-        <Grid item xs={12} md={12}>
-          <Card elevation={3} sx={{ p: 3 }}>
-            <Typography variant="h6" gutterBottom sx={{ fontWeight: 'bold' }}>
-              Xếp hạng Cá nhân theo triển khai
-            </Typography>
-            <TableContainer component={Paper} sx={{ mt: 2 }}>
-              <Table>
-                <TableHead>
-                  <TableRow>
-                    <TableCell><strong>Xếp hạng</strong></TableCell>
-                    <TableCell sortDirection={userOrderBy === 'name' ? userOrder : false as any}>
-                      <TableSortLabel
-                        active={userOrderBy === 'name'}
-                        direction={userOrderBy === 'name' ? userOrder : 'asc'}
-                        onClick={() => handleUserSort('name')}
-                      >
-                        <strong>Họ và tên</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell align="center" sortDirection={userOrderBy === 'total' ? userOrder : false as any}>
-                      <TableSortLabel
-                        active={userOrderBy === 'total'}
-                        direction={userOrderBy === 'total' ? userOrder : 'asc'}
-                        onClick={() => handleUserSort('total')}
-                      >
-                        <strong>Tổng số ý tưởng</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell align="center" sortDirection={userOrderBy === 'approved' ? userOrder : false as any}>
-                      <TableSortLabel
-                        active={userOrderBy === 'approved'}
-                        direction={userOrderBy === 'approved' ? userOrder : 'asc'}
-                        onClick={() => handleUserSort('approved')}
-                      >
-                        <strong>Được duyệt triển khai</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell align="center" sortDirection={userOrderBy === 'deploying' ? userOrder : false as any}>
-                      <TableSortLabel
-                        active={userOrderBy === 'deploying'}
-                        direction={userOrderBy === 'deploying' ? userOrder : 'asc'}
-                        onClick={() => handleUserSort('deploying')}
-                      >
-                        <strong>Đang triển khai</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell align="center" sortDirection={userOrderBy === 'implemented' ? userOrder : false as any}>
-                      <TableSortLabel
-                        active={userOrderBy === 'implemented'}
-                        direction={userOrderBy === 'implemented' ? userOrder : 'asc'}
-                        onClick={() => handleUserSort('implemented')}
-                      >
-                        <strong>Đã triển khai</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell align="center" sortDirection={userOrderBy === 'successful' ? userOrder : false as any}>
-                      <TableSortLabel
-                        active={userOrderBy === 'successful'}
-                        direction={userOrderBy === 'successful' ? userOrder : 'asc'}
-                        onClick={() => handleUserSort('successful')}
-                      >
-                        <strong>Triển khai thành công</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell align="center" sortDirection={userOrderBy === 'rate' ? userOrder : false as any}>
-                      <TableSortLabel
-                        active={userOrderBy === 'rate'}
-                        direction={userOrderBy === 'rate' ? userOrder : 'asc'}
-                        onClick={() => handleUserSort('rate')}
-                      >
-                        <strong>Tỷ lệ triển khai</strong>
-                      </TableSortLabel>
-                    </TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {(Object.entries(userImplStats) as Array<[string, ImplStats]>)
-                    .sort((a,b) => {
-                      const cmp = getUserComparator(userOrderBy)(a,b);
-                      return userOrder === 'asc' ? cmp : -cmp;
-                    })
-                    .slice(0, showAllUsers ? undefined : 15)
-                    .map(([name, data], index) => (
-                    <TableRow 
-                      key={name}
-                      sx={{ 
-                        cursor: 'pointer',
-                        '&:hover': { backgroundColor: '#f5f5f5' }
-                      }}
-                      onClick={() => {
-                        const query = buildQuery({ fullName: name });
-                        navigateToAdmin(query);
-                      }}
-                    >
-                      <TableCell>
-                        <Chip label={index + 1} color={index < 3 ? 'primary' : 'default'} size="small" />
-                      </TableCell>
-                      <TableCell>
-                        <Typography variant="body2">
-                          {name.length > 40 ? name.substring(0, 40) + '...' : name}
-                        </Typography>
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={(data as any).total} color="default" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={(data as any).approved} color="warning" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={(data as any).deploying} color="info" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={(data as any).implemented} color="primary" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip label={(data as any).successful} color="success" size="small" />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Typography variant="body2" sx={{ fontWeight: 'bold' }}>
-                          {((data as any).approved > 0 ? ((data as any).implementedFinal / (data as any).approved) * 100 : 0).toFixed(1)}%
-                        </Typography>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
-            <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2 }}>
-              <Button
-                variant="outlined"
-                onClick={() => setShowAllUsers(prev => !prev)}
-              >
-                {showAllUsers ? 'Thu gọn' : 'Xem thêm'}
-              </Button>
+          <Card elevation={0} sx={{ ...cardSurfaceSx, p: 0, overflow: 'hidden' }}>
+            <Box sx={{ px: 2.5, py: 2, borderBottom: '1px solid #E2E8F0' }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A' }}>
+                Bảng Xếp hạng Phòng ban
+              </Typography>
             </Box>
+            {sortedDeptEntries.length === 0 ? (
+              <Box sx={{ p: 2.5 }}>
+                <EmptyChartPlaceholder message="Chưa có dữ liệu phòng ban trong bộ lọc hiện tại" />
+              </Box>
+            ) : (
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell sx={{ ...tableHeadCellSx, width: 68 }}>Hạng</TableCell>
+                      <TableCell
+                        sx={tableHeadCellSx}
+                        sortDirection={deptOrderBy === 'department' ? deptOrder : false}
+                      >
+                        <TableSortLabel
+                          active={deptOrderBy === 'department'}
+                          direction={deptOrderBy === 'department' ? deptOrder : 'asc'}
+                          onClick={() => handleDeptSort('department')}
+                        >
+                          Phòng ban / Phân xưởng
+                        </TableSortLabel>
+                      </TableCell>
+                      <TableCell
+                        align="right"
+                        sx={tableHeadCellSx}
+                        sortDirection={deptOrderBy === 'total' ? deptOrder : false}
+                      >
+                        <TableSortLabel
+                          active={deptOrderBy === 'total'}
+                          direction={deptOrderBy === 'total' ? deptOrder : 'asc'}
+                          onClick={() => handleDeptSort('total')}
+                        >
+                          Tổng ý tưởng
+                        </TableSortLabel>
+                      </TableCell>
+                      <TableCell
+                        align="right"
+                        sx={tableHeadCellSx}
+                        sortDirection={deptOrderBy === 'approved' ? deptOrder : false}
+                      >
+                        <TableSortLabel
+                          active={deptOrderBy === 'approved'}
+                          direction={deptOrderBy === 'approved' ? deptOrder : 'asc'}
+                          onClick={() => handleDeptSort('approved')}
+                        >
+                          Duyệt triển khai
+                        </TableSortLabel>
+                      </TableCell>
+                      <TableCell
+                        align="right"
+                        sx={tableHeadCellSx}
+                        sortDirection={deptOrderBy === 'deploying' ? deptOrder : false}
+                      >
+                        <TableSortLabel
+                          active={deptOrderBy === 'deploying'}
+                          direction={deptOrderBy === 'deploying' ? deptOrder : 'asc'}
+                          onClick={() => handleDeptSort('deploying')}
+                        >
+                          Đang triển khai
+                        </TableSortLabel>
+                      </TableCell>
+                      <TableCell
+                        align="right"
+                        sx={tableHeadCellSx}
+                        sortDirection={deptOrderBy === 'implemented' ? deptOrder : false}
+                      >
+                        <TableSortLabel
+                          active={deptOrderBy === 'implemented'}
+                          direction={deptOrderBy === 'implemented' ? deptOrder : 'asc'}
+                          onClick={() => handleDeptSort('implemented')}
+                        >
+                          Đã nghiệm thu
+                        </TableSortLabel>
+                      </TableCell>
+                      <TableCell
+                        align="right"
+                        sx={{ ...tableHeadCellSx, minWidth: 160 }}
+                        sortDirection={deptOrderBy === 'successful' ? deptOrder : false}
+                      >
+                        <TableSortLabel
+                          active={deptOrderBy === 'successful'}
+                          direction={deptOrderBy === 'successful' ? deptOrder : 'asc'}
+                          onClick={() => handleDeptSort('successful')}
+                        >
+                          Thành công (A3)
+                        </TableSortLabel>
+                      </TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {sortedDeptEntries.map(([dept, data], index) => {
+                      const successPct =
+                        data.total > 0 ? Math.min(100, (data.successful / data.total) * 100) : 0;
+                      return (
+                        <TableRow
+                          key={dept}
+                          hover
+                          sx={{ cursor: 'pointer', '&:hover': { bgcolor: '#F8FAFC' } }}
+                          onClick={() => navigateToAdmin(buildQuery({ department: dept }))}
+                        >
+                          <TableCell sx={numericCellSx}>{renderRankBadge(index)}</TableCell>
+                          <TableCell sx={{ ...numericCellSx, fontWeight: 600, color: '#0F172A' }}>
+                            {dept}
+                          </TableCell>
+                          <TableCell align="right" sx={{ ...numericCellSx, fontWeight: 700, color: '#0F172A' }}>
+                            {data.total}
+                          </TableCell>
+                          <TableCell align="right" sx={numericCellSx}>
+                            {data.approved}
+                          </TableCell>
+                          <TableCell align="right" sx={numericCellSx}>
+                            {data.deploying}
+                          </TableCell>
+                          <TableCell align="right" sx={numericCellSx}>
+                            {data.implemented}
+                          </TableCell>
+                          <TableCell align="right" sx={numericCellSx}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1 }}>
+                              <Typography
+                                component="span"
+                                sx={{ fontSize: '0.8125rem', fontWeight: 600, color: '#047857', minWidth: 24 }}
+                              >
+                                {data.successful}
+                              </Typography>
+                              <LinearProgress
+                                variant="determinate"
+                                value={successPct}
+                                sx={{
+                                  width: 64,
+                                  height: 5,
+                                  borderRadius: 99,
+                                  bgcolor: '#E2E8F0',
+                                  '& .MuiLinearProgress-bar': { bgcolor: '#059669', borderRadius: 99 },
+                                }}
+                              />
+                            </Box>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
           </Card>
         </Grid>
 
-        {/* SECTION: Giá trị */}
+        {/* Individual Performance Table */}
         <Grid item xs={12}>
-          <Typography variant="h5" sx={{ fontWeight: 'bold', mt: 3 }}>Giá trị</Typography>
+          <Card elevation={0} sx={{ ...cardSurfaceSx, p: 0, overflow: 'hidden' }}>
+            <Box sx={{ px: 2.5, py: 2, borderBottom: '1px solid #E2E8F0' }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A' }}>
+                Xếp hạng Cá nhân theo triển khai
+              </Typography>
+            </Box>
+            {sortedUsersEntries.length === 0 ? (
+              <Box sx={{ p: 2.5 }}>
+                <EmptyChartPlaceholder message="Chưa có dữ liệu cá nhân trong bộ lọc hiện tại" />
+              </Box>
+            ) : (
+              <>
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell sx={{ ...tableHeadCellSx, width: 68 }}>Hạng</TableCell>
+                        <TableCell sx={tableHeadCellSx} sortDirection={userOrderBy === 'name' ? userOrder : false}>
+                          <TableSortLabel
+                            active={userOrderBy === 'name'}
+                            direction={userOrderBy === 'name' ? userOrder : 'asc'}
+                            onClick={() => handleUserSort('name')}
+                          >
+                            Họ và tên
+                          </TableSortLabel>
+                        </TableCell>
+                        <TableCell
+                          align="right"
+                          sx={tableHeadCellSx}
+                          sortDirection={userOrderBy === 'total' ? userOrder : false}
+                        >
+                          <TableSortLabel
+                            active={userOrderBy === 'total'}
+                            direction={userOrderBy === 'total' ? userOrder : 'asc'}
+                            onClick={() => handleUserSort('total')}
+                          >
+                            Tổng ý tưởng
+                          </TableSortLabel>
+                        </TableCell>
+                        <TableCell
+                          align="right"
+                          sx={tableHeadCellSx}
+                          sortDirection={userOrderBy === 'approved' ? userOrder : false}
+                        >
+                          <TableSortLabel
+                            active={userOrderBy === 'approved'}
+                            direction={userOrderBy === 'approved' ? userOrder : 'asc'}
+                            onClick={() => handleUserSort('approved')}
+                          >
+                            Duyệt triển khai
+                          </TableSortLabel>
+                        </TableCell>
+                        <TableCell
+                          align="right"
+                          sx={tableHeadCellSx}
+                          sortDirection={userOrderBy === 'deploying' ? userOrder : false}
+                        >
+                          <TableSortLabel
+                            active={userOrderBy === 'deploying'}
+                            direction={userOrderBy === 'deploying' ? userOrder : 'asc'}
+                            onClick={() => handleUserSort('deploying')}
+                          >
+                            Đang triển khai
+                          </TableSortLabel>
+                        </TableCell>
+                        <TableCell
+                          align="right"
+                          sx={tableHeadCellSx}
+                          sortDirection={userOrderBy === 'successful' ? userOrder : false}
+                        >
+                          <TableSortLabel
+                            active={userOrderBy === 'successful'}
+                            direction={userOrderBy === 'successful' ? userOrder : 'asc'}
+                            onClick={() => handleUserSort('successful')}
+                          >
+                            Thành công
+                          </TableSortLabel>
+                        </TableCell>
+                        <TableCell
+                          align="right"
+                          sx={{ ...tableHeadCellSx, minWidth: 150 }}
+                          sortDirection={userOrderBy === 'rate' ? userOrder : false}
+                        >
+                          <TableSortLabel
+                            active={userOrderBy === 'rate'}
+                            direction={userOrderBy === 'rate' ? userOrder : 'asc'}
+                            onClick={() => handleUserSort('rate')}
+                          >
+                            Tỷ lệ hoàn tất
+                          </TableSortLabel>
+                        </TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {sortedUsersEntries
+                        .slice(0, showAllUsers ? undefined : 15)
+                        .map(([name, data], index) => {
+                          const rate = computeCompletionOnApprovedRate(
+                            data.implementedFinal,
+                            data.approved
+                          );
+                          return (
+                            <TableRow
+                              key={name}
+                              hover
+                              sx={{ cursor: 'pointer', '&:hover': { bgcolor: '#F8FAFC' } }}
+                              onClick={() => navigateToAdmin(buildQuery({ fullName: name }))}
+                            >
+                              <TableCell sx={numericCellSx}>{renderRankBadge(index)}</TableCell>
+                              <TableCell sx={{ ...numericCellSx, fontWeight: 600, color: '#0F172A' }}>
+                                {name}
+                              </TableCell>
+                              <TableCell align="right" sx={{ ...numericCellSx, fontWeight: 700, color: '#0F172A' }}>
+                                {data.total}
+                              </TableCell>
+                              <TableCell align="right" sx={numericCellSx}>
+                                {data.approved}
+                              </TableCell>
+                              <TableCell align="right" sx={numericCellSx}>
+                                {data.deploying}
+                              </TableCell>
+                              <TableCell align="right" sx={{ ...numericCellSx, color: '#047857', fontWeight: 600 }}>
+                                {data.successful}
+                              </TableCell>
+                              <TableCell align="right" sx={numericCellSx}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1 }}>
+                                  <Typography
+                                    component="span"
+                                    sx={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569', minWidth: 40 }}
+                                  >
+                                    {rate.toFixed(0)}%
+                                  </Typography>
+                                  <LinearProgress
+                                    variant="determinate"
+                                    value={rate}
+                                    sx={{
+                                      width: 56,
+                                      height: 5,
+                                      borderRadius: 99,
+                                      bgcolor: '#E2E8F0',
+                                      '& .MuiLinearProgress-bar': { bgcolor: '#1D4ED8', borderRadius: 99 },
+                                    }}
+                                  />
+                                </Box>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+                {sortedUsersEntries.length > 15 && (
+                  <Box sx={{ display: 'flex', justifyContent: 'center', py: 1.5, borderTop: '1px solid #F1F5F9' }}>
+                    <Button size="small" variant="outlined" onClick={() => setShowAllUsers(prev => !prev)}>
+                      {showAllUsers ? 'Thu gọn' : `Xem tất cả (${sortedUsersEntries.length} cá nhân)`}
+                    </Button>
+                  </Box>
+                )}
+              </>
+            )}
+          </Card>
         </Grid>
+      </Grid>
 
-        {/* Top Departments by Benefit Value */}
+      {/* SECTION 2: Giá trị làm lợi & Tiền thưởng */}
+      <Box sx={{ pt: 1 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#0F172A', mb: 0.25 }}>
+          Phân tích Giá trị làm lợi &amp; Kinh phí khen thưởng
+        </Typography>
+        <Typography variant="caption" sx={{ color: '#64748B' }}>
+          Đơn vị tính trên trục biểu đồ: Triệu VNĐ (M)
+        </Typography>
+      </Box>
+
+      <Grid container spacing={2.5}>
         <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Typography variant="h6" gutterBottom align="center" sx={{ fontWeight: 'bold' }}>
+          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
               Top Phòng ban có Giá trị Làm lợi Cao nhất
             </Typography>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Bar 
-                ref={departmentBenefitRef}
-                data={departmentBenefitChartData} 
-                options={{
-                  ...chartOptions,
-                  plugins: {
-                    ...chartOptions.plugins,
-                    tooltip: {
-                      callbacks: {
-                        label: function(context) {
-                          return `${context.dataset.label}: ${((context.parsed.y ?? 0) * 1000000).toLocaleString('vi-VN')} VND`;
-                        }
-                      }
-                    }
-                  },
-                  scales: {
-                    y: {
-                      beginAtZero: true,
-                      ticks: {
-                        callback: function(value) {
-                          return value + 'M VND';
-                        }
-                      }
-                    }
-                  }
-                }}
-                onClick={(event) => {
-                  const chart = departmentBenefitRef.current;
-                  if (!chart) return;
-                  const elements = getElementAtEvent(chart, event);
-                  if (!elements || elements.length === 0) return;
-                  const index = (elements[0] as any).index as number;
-                  const dept = topDeptByBenefit[index]?.[0];
-                  if (dept) {
-                    const query = buildQuery({ department: dept });
-                    navigateToAdmin(query);
-                  }
-                }}
-              />
-            </Box>
+            {topDeptByBenefit.length === 0 ? (
+              <EmptyChartPlaceholder />
+            ) : (
+              <Box sx={{ flex: 1, minHeight: 0 }}>
+                <Bar
+                  ref={departmentBenefitRef}
+                  data={departmentBenefitChartData}
+                  options={moneyHorizontalOptions}
+                  onClick={event => {
+                    const chart = departmentBenefitRef.current;
+                    if (!chart) return;
+                    const elements = getElementAtEvent(chart, event);
+                    if (!elements || elements.length === 0) return;
+                    const index = (elements[0] as any).index as number;
+                    const dept = topDeptByBenefit[index]?.[0];
+                    if (dept) navigateToAdmin(buildQuery({ department: dept }));
+                  }}
+                />
+              </Box>
+            )}
           </Card>
         </Grid>
 
-        {/* Top Departments by Reward Amount */}
         <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Typography variant="h6" gutterBottom align="center" sx={{ fontWeight: 'bold' }}>
+          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
               Top Phòng ban có Tiền thưởng Cao nhất
             </Typography>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Bar 
-                ref={departmentRewardRef}
-                data={departmentRewardChartData} 
-                options={{
-                  ...chartOptions,
-                  plugins: {
-                    ...chartOptions.plugins,
-                    tooltip: {
-                      callbacks: {
-                        label: function(context) {
-                          return `${context.dataset.label}: ${((context.parsed.y ?? 0) * 1000000).toLocaleString('vi-VN')} VND`;
-                        }
-                      }
-                    }
-                  },
-                  scales: {
-                    y: {
-                      beginAtZero: true,
-                      ticks: {
-                        callback: function(value) {
-                          return value + 'M VND';
-                        }
-                      }
-                    }
-                  }
-                }}
-                onClick={(event) => {
-                  const chart = departmentRewardRef.current;
-                  if (!chart) return;
-                  const elements = getElementAtEvent(chart, event);
-                  if (!elements || elements.length === 0) return;
-                  const index = (elements[0] as any).index as number;
-                  const dept = topDeptByReward[index]?.[0];
-                  if (dept) {
-                    const query = buildQuery({ department: dept });
-                    navigateToAdmin(query);
-                  }
-                }}
-              />
-            </Box>
+            {topDeptByReward.length === 0 ? (
+              <EmptyChartPlaceholder />
+            ) : (
+              <Box sx={{ flex: 1, minHeight: 0 }}>
+                <Bar
+                  ref={departmentRewardRef}
+                  data={departmentRewardChartData}
+                  options={moneyHorizontalOptions}
+                  onClick={event => {
+                    const chart = departmentRewardRef.current;
+                    if (!chart) return;
+                    const elements = getElementAtEvent(chart, event);
+                    if (!elements || elements.length === 0) return;
+                    const index = (elements[0] as any).index as number;
+                    const dept = topDeptByReward[index]?.[0];
+                    if (dept) navigateToAdmin(buildQuery({ department: dept }));
+                  }}
+                />
+              </Box>
+            )}
           </Card>
         </Grid>
 
-        {/* Top Individuals by Reward Amount */}
         <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Typography variant="h6" gutterBottom align="center" sx={{ fontWeight: 'bold' }}>
+          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
               Top Cá nhân có Tiền thưởng Cao nhất
             </Typography>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Bar 
-                ref={userRewardRef}
-                data={userRewardChartData} 
-                options={{
-                  ...chartOptions,
-                  plugins: {
-                    ...chartOptions.plugins,
-                    tooltip: {
-                      callbacks: {
-                        label: function(context) {
-                          return `${context.dataset.label}: ${((context.parsed.y ?? 0) * 1000000).toLocaleString('vi-VN')} VND`;
-                        }
-                      }
-                    }
-                  },
-                  scales: {
-                    y: {
-                      beginAtZero: true,
-                      ticks: {
-                        callback: function(value) {
-                          return value + 'M VND';
-                        }
-                      }
-                    }
-                  }
-                }}
-                onClick={(event) => {
-                  const chart = userRewardRef.current;
-                  if (!chart) return;
-                  const elements = getElementAtEvent(chart, event);
-                  if (!elements || elements.length === 0) return;
-                  const index = (elements[0] as any).index as number;
-                  const user = topUsersByReward[index];
-                  if (user) {
-                    const query = buildQuery({ fullName: user.name });
-                    navigateToAdmin(query);
-                  }
-                }}
-              />
-            </Box>
+            {topUsersByReward.length === 0 ? (
+              <EmptyChartPlaceholder />
+            ) : (
+              <Box sx={{ flex: 1, minHeight: 0 }}>
+                <Bar
+                  ref={userRewardRef}
+                  data={userRewardChartData}
+                  options={moneyHorizontalOptions}
+                  onClick={event => {
+                    const chart = userRewardRef.current;
+                    if (!chart) return;
+                    const elements = getElementAtEvent(chart, event);
+                    if (!elements || elements.length === 0) return;
+                    const index = (elements[0] as any).index as number;
+                    const user = topUsersByReward[index];
+                    if (user) navigateToAdmin(buildQuery({ fullName: user.name }));
+                  }}
+                />
+              </Box>
+            )}
           </Card>
         </Grid>
 
-        {/* Monthly Reward Amount Chart */}
         <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Typography variant="h6" gutterBottom align="center" sx={{ fontWeight: 'bold' }}>
-              Số tiền thưởng theo từng tháng
+          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
+              Kinh phí thưởng theo từng tháng
             </Typography>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Bar 
-                ref={monthlyRewardRef}
-                data={monthlyRewardChartData} 
-                options={{
-                  ...chartOptions,
-                  plugins: {
-                    ...chartOptions.plugins,
-                    tooltip: {
-                      callbacks: {
-                        label: function(context) {
-                          return `${context.dataset.label}: ${((context.parsed.y ?? 0) * 1000000).toLocaleString('vi-VN')} VND`;
-                        }
-                      }
+            {monthlyRewardLabels.length === 0 ? (
+              <EmptyChartPlaceholder />
+            ) : (
+              <Box sx={{ flex: 1, minHeight: 0 }}>
+                <Bar
+                  ref={monthlyRewardRef}
+                  data={monthlyRewardChartData}
+                  options={moneyVerticalOptions}
+                  onClick={event => {
+                    const chart = monthlyRewardRef.current;
+                    if (!chart) return;
+                    const elements = getElementAtEvent(chart, event);
+                    if (!elements || elements.length === 0) return;
+                    const index = (elements[0] as any).index as number;
+                    const monthLabel = monthlyRewardLabels[index];
+                    if (monthLabel) {
+                      const [year, month] = monthLabel.split('-');
+                      const startDate = `${year}-${month}-01`;
+                      const endDate = formatLocalDate(
+                        new Date(parseInt(year, 10), parseInt(month, 10), 0)
+                      );
+                      navigateToAdmin(buildQuery({ dateFrom: startDate, dateTo: endDate }));
                     }
-                  },
-                  scales: {
-                    y: {
-                      beginAtZero: true,
-                      ticks: {
-                        callback: function(value) {
-                          return value + 'M VND';
-                        }
-                      }
-                    }
-                  }
-                }}
-                onClick={(event) => {
-                  const chart = monthlyRewardRef.current;
-                  if (!chart) return;
-                  const elements = getElementAtEvent(chart, event);
-                  if (!elements || elements.length === 0) return;
-                  const index = (elements[0] as any).index as number;
-                  const monthLabel = monthlyRewardLabels[index];
-                  if (monthLabel) {
-                    const [year, month] = monthLabel.split('-');
-                    const startDate = `${year}-${month}-01`;
-                    const endDate = new Date(parseInt(year), parseInt(month), 0).toISOString().split('T')[0];
-                    const query = buildQuery({ dateFrom: startDate, dateTo: endDate });
-                    navigateToAdmin(query);
-                  }
-                }}
-              />
-            </Box>
+                  }}
+                />
+              </Box>
+            )}
           </Card>
         </Grid>
-
-        {/* SECTION: Chất lượng */}
-        <Grid item xs={12}>
-          <Typography variant="h5" sx={{ fontWeight: 'bold', mt: 3 }}>Chất lượng</Typography>
-        </Grid>
-
-        {/* Department Approval Rate Chart */}
-        <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Typography variant="h6" gutterBottom align="center" sx={{ fontWeight: 'bold' }}>
-              Tỷ lệ Ý tưởng được triển khai theo Phòng ban (Top 8)
-            </Typography>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Bar 
-                ref={departmentApprovalRateRef}
-                data={departmentApprovalRateData} 
-                options={chartOptions}
-                onClick={(event) => {
-                  const chart = departmentApprovalRateRef.current;
-                  if (!chart) return;
-                  const elements = getElementAtEvent(chart, event);
-                  if (!elements || elements.length === 0) return;
-                  const index = (elements[0] as any).index as number;
-                  const dept = departmentsForApprovalRate[index]?.[0];
-                  if (dept) {
-                    const query = buildQuery({ department: dept });
-                    navigateToAdmin(query);
-                  }
-                }}
-              />
-            </Box>
-          </Card>
-        </Grid>
-
-        {/* Department Implemented per Approved Rate Chart */}
-        <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Typography variant="h6" gutterBottom align="center" sx={{ fontWeight: 'bold' }}>
-              Tỷ lệ Ý tưởng đang triển khai theo Phòng ban (Top 8)
-            </Typography>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Bar 
-                ref={departmentImplementedPerApprovedRef}
-                data={departmentImplementedPerApprovedRateData} 
-                options={chartOptions}
-                onClick={(event) => {
-                  const chart = departmentImplementedPerApprovedRef.current;
-                  if (!chart) return;
-                  const elements = getElementAtEvent(chart, event);
-                  if (!elements || elements.length === 0) return;
-                  const index = (elements[0] as any).index as number;
-                  const dept = departmentsForImplPerApproved[index]?.[0];
-                  if (dept) {
-                    const query = buildQuery({ department: dept });
-                    navigateToAdmin(query);
-                  }
-                }}
-              />
-            </Box>
-          </Card>
-        </Grid>
-
-        {/* Department Idea Share Percentage Chart */}
-        <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Typography variant="h6" gutterBottom align="center" sx={{ fontWeight: 'bold' }}>
-              Tỷ lệ % số ý tưởng theo Phòng ban (Top 8)
-            </Typography>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Bar 
-                ref={departmentIdeaShareRef}
-                data={departmentIdeaShareData} 
-                options={{
-                  ...chartOptions,
-                  scales: {
-                    y: {
-                      beginAtZero: true,
-                      max: 100,
-                      ticks: {
-                        callback: function(value) {
-                          return value + '%';
-                        }
-                      }
-                    }
-                  }
-                }}
-                onClick={(event) => {
-                  const chart = departmentIdeaShareRef.current;
-                  if (!chart) return;
-                  const elements = getElementAtEvent(chart, event);
-                  if (!elements || elements.length === 0) return;
-                  const index = (elements[0] as any).index as number;
-                  const dept = departmentsByIdeaShare[index]?.dept;
-                  if (dept) {
-                    const query = buildQuery({ department: dept });
-                    navigateToAdmin(query);
-                  }
-                }}
-              />
-            </Box>
-          </Card>
-        </Grid>
-
-        {/* Status Distribution Pie Chart */}
-        {/* <Grid item xs={12} md={6}>
-          <Card elevation={3} sx={{ p: 3, height: 400 }}>
-            <Typography variant="h6" gutterBottom align="center" sx={{ fontWeight: 'bold' }}>
-              Phân bố Trạng thái
-            </Typography>
-            <Box sx={{ height: 300, mt: 2 }}>
-              <Pie data={statusDistributionData} options={pieOptions} />
-            </Box>
-          </Card>
-        </Grid> */}
-
-        
       </Grid>
-    </Container>
+
+      {/* SECTION 3: Chất lượng & Tỷ trọng đóng góp */}
+      <Box sx={{ pt: 1 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#0F172A', mb: 0.25 }}>
+          Chất lượng đề xuất &amp; Tỷ trọng đóng góp
+        </Typography>
+        <Typography variant="caption" sx={{ color: '#64748B' }}>
+          Đánh giá tỷ lệ chuyển đổi từ đề xuất sang triển khai thực tế của các đơn vị
+        </Typography>
+      </Box>
+
+      <Grid container spacing={2.5}>
+        <Grid item xs={12} md={4}>
+          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 350, display: 'flex', flexDirection: 'column' }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
+              Tỷ lệ duyệt triển khai (Top 8)
+            </Typography>
+            {departmentsForApprovalRate.length === 0 ? (
+              <EmptyChartPlaceholder />
+            ) : (
+              <Box sx={{ flex: 1, minHeight: 0 }}>
+                <Bar
+                  ref={departmentApprovalRateRef}
+                  data={departmentApprovalRateData}
+                  options={percentHorizontalOptions}
+                  onClick={event => {
+                    const chart = departmentApprovalRateRef.current;
+                    if (!chart) return;
+                    const elements = getElementAtEvent(chart, event);
+                    if (!elements || elements.length === 0) return;
+                    const index = (elements[0] as any).index as number;
+                    const dept = departmentsForApprovalRate[index]?.[0];
+                    if (dept) navigateToAdmin(buildQuery({ department: dept }));
+                  }}
+                />
+              </Box>
+            )}
+          </Card>
+        </Grid>
+
+        <Grid item xs={12} md={4}>
+          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 350, display: 'flex', flexDirection: 'column' }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
+              Tỷ lệ hoàn tất trên số duyệt (Top 8)
+            </Typography>
+            {departmentsForImplPerApproved.length === 0 ? (
+              <EmptyChartPlaceholder />
+            ) : (
+              <Box sx={{ flex: 1, minHeight: 0 }}>
+                <Bar
+                  ref={departmentImplementedPerApprovedRef}
+                  data={departmentImplementedPerApprovedRateData}
+                  options={percentHorizontalOptions}
+                  onClick={event => {
+                    const chart = departmentImplementedPerApprovedRef.current;
+                    if (!chart) return;
+                    const elements = getElementAtEvent(chart, event);
+                    if (!elements || elements.length === 0) return;
+                    const index = (elements[0] as any).index as number;
+                    const dept = departmentsForImplPerApproved[index]?.[0];
+                    if (dept) navigateToAdmin(buildQuery({ department: dept }));
+                  }}
+                />
+              </Box>
+            )}
+          </Card>
+        </Grid>
+
+        <Grid item xs={12} md={4}>
+          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 350, display: 'flex', flexDirection: 'column' }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
+              Tỷ trọng đóng góp toàn công ty (%)
+            </Typography>
+            {departmentsByIdeaShare.length === 0 ? (
+              <EmptyChartPlaceholder />
+            ) : (
+              <Box sx={{ flex: 1, minHeight: 0 }}>
+                <Bar
+                  ref={departmentIdeaShareRef}
+                  data={departmentIdeaShareData}
+                  options={percentHorizontalOptions}
+                  onClick={event => {
+                    const chart = departmentIdeaShareRef.current;
+                    if (!chart) return;
+                    const elements = getElementAtEvent(chart, event);
+                    if (!elements || elements.length === 0) return;
+                    const index = (elements[0] as any).index as number;
+                    const dept = departmentsByIdeaShare[index]?.dept;
+                    if (dept) navigateToAdmin(buildQuery({ department: dept }));
+                  }}
+                />
+              </Box>
+            )}
+          </Card>
+        </Grid>
+      </Grid>
+    </Box>
   );
 };
 

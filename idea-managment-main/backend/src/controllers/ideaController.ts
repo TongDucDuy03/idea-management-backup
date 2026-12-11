@@ -20,6 +20,8 @@ import {
   recordIdeaHistory,
   sanitizeIdeaSnapshot,
 } from '../services/ideaHistoryService';
+import { buildRaceDataPayload, fetchRaceDataFromGoogleSheet } from '../services/raceDataService';
+import { getRaceConfig } from '../services/raceConfigService';
 
 /**
  * Các trường client được phép ghi khi cập nhật ý tưởng.
@@ -52,6 +54,7 @@ const UPDATABLE_IDEA_FIELDS = [
   'expectedCompletionDate',
   'netReserveStatus',
   'reasonNote',
+  'laborType',
   'isPaid',
 ] as const;
 
@@ -71,6 +74,13 @@ function pickUpdatableFields(body: Record<string, any>): Record<string, any> {
  * Không có bước này, người dùng gõ "(" vào ô tìm kiếm sẽ làm server trả 500,
  * còn chuỗi kiểu "(a+)+$" gây ReDoS treo tiến trình.
  */
+function normalizeLaborType(raw: unknown): '' | 'Lao động trực tiếp' | 'Lao động gián tiếp' {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (s === 'trực tiếp' || s === 'lao động trực tiếp') return 'Lao động trực tiếp';
+  if (s === 'gián tiếp' || s === 'lao động gián tiếp') return 'Lao động gián tiếp';
+  return '';
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -206,7 +216,7 @@ export const createIdea = async (req: AuthRequest, res: Response) => {
     }
 
     const newIdea = new Idea({
-      ...(req.user ? pickUpdatableFields(req.body) : {}),
+      ...(req.user ? { ...pickUpdatableFields(req.body), ...(req.body?.laborType !== undefined ? { laborType: normalizeLaborType(req.body.laborType) } : {}) } : {}),
       fullName,
       department,
       idea,
@@ -384,26 +394,29 @@ export const getAllIdeas = async (req: Request, res: Response) => {
       query.implementationStatus = implementationStatus.trim();
     }
 
+    // Helper chuẩn hóa biên ngày theo múi giờ Việt Nam (GMT+7) để không lọt sổ ca đêm 00:00-06:59
+    const parseVnDayBound = (raw: unknown, endOfDay: boolean): Date => {
+      const s = String(raw).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+        return new Date(`${s}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}+07:00`);
+      }
+      const d = new Date(s);
+      if (endOfDay) d.setHours(23, 59, 59, 999);
+      return d;
+    };
+
     // 9. Lọc khoảng ngày nộp
     if (dateFrom || dateTo) {
       query.submissionDate = {};
-      if (dateFrom) query.submissionDate.$gte = new Date(String(dateFrom));
-      if (dateTo) {
-        const toD = new Date(String(dateTo));
-        toD.setHours(23, 59, 59, 999);
-        query.submissionDate.$lte = toD;
-      }
+      if (dateFrom) query.submissionDate.$gte = parseVnDayBound(dateFrom, false);
+      if (dateTo) query.submissionDate.$lte = parseVnDayBound(dateTo, true);
     }
 
     // 10. Lọc khoảng ngày duyệt khen thưởng
     if (rewardDateFrom || rewardDateTo) {
       query.rewardApprovalDate = {};
-      if (rewardDateFrom) query.rewardApprovalDate.$gte = new Date(String(rewardDateFrom));
-      if (rewardDateTo) {
-        const toR = new Date(String(rewardDateTo));
-        toR.setHours(23, 59, 59, 999);
-        query.rewardApprovalDate.$lte = toR;
-      }
+      if (rewardDateFrom) query.rewardApprovalDate.$gte = parseVnDayBound(rewardDateFrom, false);
+      if (rewardDateTo) query.rewardApprovalDate.$lte = parseVnDayBound(rewardDateTo, true);
     }
 
     // Sắp xếp
@@ -455,14 +468,62 @@ export const getAllIdeas = async (req: Request, res: Response) => {
 export const getPublicIdeas = async (_req: Request, res: Response) => {
   try {
     const ideas = await Idea.find({})
-      // DataGrid needs a stable row id; this is only an opaque database id.
-      .select('ideaCode fullName department idea status rewardStatuses submissionDate')
+      // DataGrid & public Statistics need progress/benefit summary fields; internal notes, payment flags, and private media remain excluded.
+      .select('ideaCode fullName department idea status implementationStatus implementationDepartment benefitValue rewardAmount rewardStatuses rewardApprovalDate submissionDate expectedCompletionDate')
       .sort({ submissionDate: -1 }).limit(1000).lean();
     res.setHeader('Cache-Control', 'no-store');
     return res.json(ideas);
   } catch (error) {
     console.error('[IDEA] Error fetching public ideas:', error);
     return res.status(500).json({ message: 'Không thể tải danh sách ý tưởng' });
+  }
+};
+
+export const getRaceData = async (req: Request, res: Response) => {
+  try {
+    const config = await getRaceConfig();
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const csvUrl = (
+      config.gsheetCsvUrl ||
+      process.env.RACE_GSHEET_CSV_URL ||
+      process.env.GSHEET_CSV_URL ||
+      ''
+    ).trim();
+
+    const envTtlRaw = Number(process.env.RACE_GSHEET_CACHE_TTL_MS);
+    const cacheTtlMs = Number.isFinite(envTtlRaw) && envTtlRaw >= 0
+      ? envTtlRaw
+      : (config.gsheetCacheTtlSeconds || 120) * 1000;
+
+    let fallbackUsed = false;
+    if ((config.dataSource === 'auto' || config.dataSource === 'gsheet') && csvUrl) {
+      try {
+        const payload = await fetchRaceDataFromGoogleSheet(csvUrl, {
+          forceRefresh,
+          config,
+          cacheTtlMs,
+        });
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json(payload);
+      } catch (err) {
+        console.warn('[IDEA] Google Sheet race fetch failed, falling back to MongoDB:', err);
+        fallbackUsed = true;
+      }
+    }
+
+    const ideas = await Idea.find({})
+      .select('ideaCode submissionDate department fullName status laborType -_id')
+      .lean();
+    const payload = {
+      ...buildRaceDataPayload(ideas, new Date(), config),
+      source: 'mongodb' as const,
+      ...(fallbackUsed ? { fallbackUsed: true } : {}),
+    };
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(payload);
+  } catch (error) {
+    console.error('[IDEA] Error building race data:', error);
+    return res.status(500).json({ message: 'Không thể tải dữ liệu đường đua Kaizen' });
   }
 };
 
@@ -550,6 +611,9 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
 
     // Chỉ nhận các trường nằm trong whitelist (chống mass assignment)
     const updateData: any = pickUpdatableFields(req.body || {});
+    if (Object.prototype.hasOwnProperty.call(updateData, 'laborType')) {
+      updateData.laborType = normalizeLaborType(updateData.laborType);
+    }
 
     // Convert rewardApprovalDate to Date if it's a string
     if (updateData.rewardApprovalDate) {

@@ -237,24 +237,29 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({ open, imageUrl, title, on
           />
         </Box>
 
-        {/* Zoom indicator */}
+            {/* Zoom indicator */}
         {zoom !== 1 && (
           <Typography
             variant="body2"
             sx={{
               position: 'absolute',
-              bottom: 16,
+              bottom: 20,
               left: '50%',
               transform: 'translateX(-50%)',
               zIndex: 1301,
-              color: 'white',
-              backgroundColor: 'rgba(0, 0, 0, 0.5)',
+              color: '#F8FAFC',
+              backgroundColor: 'rgba(15, 23, 42, 0.78)',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+              backdropFilter: 'blur(8px)',
               px: 2,
-              py: 1,
-              borderRadius: 1,
+              py: 0.75,
+              borderRadius: '999px',
+              fontSize: '0.8125rem',
+              fontWeight: 500,
+              fontVariantNumeric: 'tabular-nums',
             }}
           >
-            {Math.round(zoom * 100)}% - Double click to reset
+            {Math.round(zoom * 100)}% · Nhấp đúp để đặt lại
           </Typography>
         )}
       </DialogContent>

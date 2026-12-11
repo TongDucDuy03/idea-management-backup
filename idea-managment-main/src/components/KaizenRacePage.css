@@ -1,0 +1,754 @@
+.kaizen-race-page {
+  --kr-bg: #F3F6FA;
+  --kr-surface: #FFFFFF;
+  --kr-border: #E2E8F0;
+  --kr-ink: #0F172A;
+  --kr-ink-2: #334155;
+  --kr-muted: #64748B;
+  --kr-red-dark: #7F1D1D;
+  --kr-red: #B91C1C;
+  --kr-gold: #D97706;
+  --kr-gold-soft: #FEF3C7;
+  --kr-emerald: #059669;
+  --kr-emerald-soft: #ECFDF5;
+  --kr-indigo: #4338CA;
+  --kr-indigo-soft: #EEF2FF;
+  --kr-rose: #DC2626;
+  --kr-rose-soft: #FEF2F2;
+  --kr-radius: 14px;
+  --kr-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+
+  font-family: 'Inter', 'Inter Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background: var(--kr-bg);
+  color: var(--kr-ink);
+  line-height: 1.45;
+  flex: 1;
+}
+
+.kaizen-race-page *,
+.kaizen-race-page *::before,
+.kaizen-race-page *::after {
+  box-sizing: border-box;
+}
+
+.kaizen-race-page .num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hero Header */
+.kaizen-race-page .kr-hero {
+  background: linear-gradient(125deg, #5C0B0B 0%, #8E1111 52%, #B91C1C 100%);
+  color: #FFFFFF;
+  padding: 18px 20px 22px;
+  border-bottom: 3px solid #F59E0B;
+  box-shadow: 0 6px 24px rgba(127, 29, 29, 0.25);
+}
+
+.kaizen-race-page .kr-container {
+  max-width: 1320px;
+  margin: 0 auto;
+}
+
+.kaizen-race-page .kr-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kaizen-race-page .kr-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.kaizen-race-page .kr-brand-badge {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #F59E0B, #FDE047);
+  color: #7F1D1D;
+  font-weight: 900;
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.35);
+  flex-shrink: 0;
+}
+
+.kaizen-race-page .kr-brand-title {
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  margin: 0;
+}
+
+.kaizen-race-page .kr-brand-sub {
+  font-size: 12px;
+  color: #FDE68A;
+  font-weight: 500;
+  margin-top: 2px;
+}
+
+.kaizen-race-page .kr-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kaizen-race-page .kr-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(253, 224, 71, 0.4);
+  font-size: 12px;
+  font-weight: 600;
+  color: #FEF3C7;
+}
+
+.kaizen-race-page .kr-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #34D399;
+  box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7);
+  animation: kr-pulse 2s infinite;
+}
+
+@keyframes kr-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75); }
+  70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+}
+
+.kaizen-race-page .kr-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+.kaizen-race-page .kr-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.kaizen-race-page .kr-btn-gold {
+  background: #F59E0B;
+  border-color: #FCD34D;
+  color: #450A0A;
+}
+
+.kaizen-race-page .kr-btn-gold:hover {
+  background: #FBBF24;
+}
+
+/* Period Tabs Row */
+.kaizen-race-page .kr-controls-bar {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.kaizen-race-page .kr-period-tabs {
+  display: inline-flex;
+  background: rgba(0, 0, 0, 0.25);
+  padding: 4px;
+  border-radius: 12px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.kaizen-race-page .kr-tab-btn {
+  border: none;
+  background: transparent;
+  color: #FDE68A;
+  padding: 8px 14px;
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: 0.15s;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kaizen-race-page .kr-tab-btn .kr-tab-cnt {
+  background: rgba(255, 255, 255, 0.16);
+  color: #FFFBEB;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.kaizen-race-page .kr-tab-btn.active {
+  background: #FFFFFF;
+  color: #7F1D1D;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.kaizen-race-page .kr-tab-btn.active .kr-tab-cnt {
+  background: #FEF3C7;
+  color: #B45309;
+}
+
+.kaizen-race-page .kr-sub-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.kaizen-race-page .kr-period-select {
+  background: #FFFFFF;
+  color: var(--kr-ink);
+  border: none;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+.kaizen-race-page .kr-countdown-box {
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  font-size: 12px;
+  color: #FEF3C7;
+  font-weight: 600;
+}
+
+/* Main Content */
+.kaizen-race-page .kr-main {
+  padding: 18px 20px 36px;
+}
+
+.kaizen-race-page .kr-podium-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.kaizen-race-page .kr-podium-card {
+  background: var(--kr-surface);
+  border-radius: var(--kr-radius);
+  border: 1.5px solid #FDE68A;
+  padding: 16px 18px;
+  box-shadow: var(--kr-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+  overflow: hidden;
+}
+
+.kaizen-race-page .kr-podium-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: linear-gradient(90deg, #D97706, #F59E0B, #FCD34D);
+}
+
+.kaizen-race-page .kr-podium-card.ind {
+  border-color: #C7D2FE;
+}
+
+.kaizen-race-page .kr-podium-card.ind::before {
+  background: linear-gradient(90deg, #4338CA, #6366F1, #38BDF8);
+}
+
+.kaizen-race-page .kr-podium-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kaizen-race-page .kr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.kaizen-race-page .kr-pill-gold {
+  background: var(--kr-gold-soft);
+  color: #92400E;
+}
+
+.kaizen-race-page .kr-pill-emerald {
+  background: var(--kr-emerald-soft);
+  color: #065F46;
+}
+
+.kaizen-race-page .kr-pill-indigo {
+  background: var(--kr-indigo-soft);
+  color: #3730A3;
+}
+
+.kaizen-race-page .kr-pill-rose {
+  background: var(--kr-rose-soft);
+  color: #B91C1C;
+}
+
+.kaizen-race-page .kr-pill-slate {
+  background: #F1F5F9;
+  color: #334155;
+}
+
+.kaizen-race-page .kr-podium-winner {
+  font-size: 23px;
+  font-weight: 900;
+  color: var(--kr-ink);
+  line-height: 1.2;
+}
+
+.kaizen-race-page .kr-podium-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.kaizen-race-page .kr-stat-mini {
+  background: #F8FAFC;
+  border: 1px solid var(--kr-border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  text-align: center;
+}
+
+.kaizen-race-page .kr-stat-mini-val {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--kr-ink);
+  line-height: 1.15;
+}
+
+.kaizen-race-page .kr-stat-mini-lbl {
+  font-size: 11px;
+  color: var(--kr-muted);
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.kaizen-race-page .kr-podium-foot {
+  font-size: 12px;
+  color: var(--kr-ink-2);
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Interactive What-If Simulator */
+.kaizen-race-page .kr-sim-card {
+  background: linear-gradient(135deg, #EEF2FF 0%, #FFFFFF 60%, #ECFDF5 100%);
+  border: 1.5px solid #C7D2FE;
+  border-radius: var(--kr-radius);
+  padding: 15px 18px;
+  margin-bottom: 16px;
+  box-shadow: var(--kr-shadow);
+}
+
+.kaizen-race-page .kr-sim-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  justify-content: space-between;
+}
+
+.kaizen-race-page .kr-sim-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.kaizen-race-page .kr-sim-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: #3730A3;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.kaizen-race-page .kr-sim-select {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #A5B4FC;
+  background: #FFFFFF;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--kr-ink);
+  min-width: 230px;
+}
+
+.kaizen-race-page .kr-sim-extra {
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1.5px solid #A5B4FC;
+  background: #FFFFFF;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--kr-ink);
+}
+
+.kaizen-race-page .kr-sim-result {
+  flex: 1;
+  min-width: 280px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 11px;
+  padding: 10px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.kaizen-race-page .kr-sim-big {
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--kr-indigo);
+}
+
+/* Main 2-Column Leaderboards */
+.kaizen-race-page .kr-boards-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.kaizen-race-page .kr-card {
+  background: var(--kr-surface);
+  border-radius: var(--kr-radius);
+  border: 1px solid var(--kr-border);
+  box-shadow: var(--kr-shadow);
+  overflow: hidden;
+}
+
+.kaizen-race-page .kr-card-head {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--kr-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #FAFBFD;
+}
+
+.kaizen-race-page .kr-card-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--kr-ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kaizen-race-page .kr-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.kaizen-race-page .kr-chip-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--kr-border);
+  background: #FFFFFF;
+  color: var(--kr-ink-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.kaizen-race-page .kr-chip-btn.active {
+  background: var(--kr-indigo);
+  border-color: var(--kr-indigo);
+  color: #FFFFFF;
+}
+
+.kaizen-race-page .kr-search-input {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid #CBD5E1;
+  font-family: inherit;
+  font-size: 12px;
+  width: 170px;
+  outline: none;
+}
+
+.kaizen-race-page .kr-search-input:focus {
+  border-color: var(--kr-indigo);
+}
+
+.kaizen-race-page .kr-table-wrap {
+  overflow-x: auto;
+}
+
+.kaizen-race-page table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.kaizen-race-page th {
+  text-align: left;
+  padding: 9px 10px;
+  background: #F8FAFC;
+  color: var(--kr-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-bottom: 1.5px solid var(--kr-border);
+  white-space: nowrap;
+}
+
+.kaizen-race-page td {
+  padding: 9px 10px;
+  border-bottom: 1px solid #F1F5F9;
+  vertical-align: middle;
+}
+
+.kaizen-race-page tbody tr {
+  transition: background 0.12s;
+}
+
+.kaizen-race-page tbody tr.clickable {
+  cursor: pointer;
+}
+
+.kaizen-race-page tbody tr.clickable:hover {
+  background: #F8FAFC;
+}
+
+.kaizen-race-page tbody tr.row-leader {
+  background: #ECFDF5;
+}
+
+.kaizen-race-page tbody tr.row-leader:hover {
+  background: #D1FAE5;
+}
+
+.kaizen-race-page tbody tr.row-hot {
+  background: #FFFBEB;
+}
+
+.kaizen-race-page tbody tr.row-selected {
+  outline: 2px solid #4338CA;
+  outline-offset: -2px;
+  background: #EEF2FF;
+}
+
+.kaizen-race-page .kr-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  font-weight: 800;
+  font-size: 11.5px;
+  background: #F1F5F9;
+  color: var(--kr-ink-2);
+}
+
+.kaizen-race-page .kr-rank-1 {
+  background: #F59E0B;
+  color: #FFFFFF;
+}
+
+.kaizen-race-page .kr-rank-2 {
+  background: #94A3B8;
+  color: #FFFFFF;
+}
+
+.kaizen-race-page .kr-rank-3 {
+  background: #D97706;
+  color: #FFFFFF;
+  opacity: 0.85;
+}
+
+.kaizen-race-page .kr-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #E2E8F0;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.kaizen-race-page .kr-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.kaizen-race-page .kr-card-foot {
+  padding: 10px 16px;
+  border-top: 1px solid var(--kr-border);
+  background: #FAFBFD;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--kr-muted);
+}
+
+.kaizen-race-page .kr-link-btn {
+  background: none;
+  border: none;
+  color: var(--kr-indigo);
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* Footer rules */
+.kaizen-race-page .kr-rules-foot {
+  margin-top: 18px;
+  background: var(--kr-surface);
+  border: 1px solid var(--kr-border);
+  border-radius: var(--kr-radius);
+  padding: 13px 16px;
+  font-size: 12px;
+  color: var(--kr-ink-2);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.kaizen-race-page .kr-rules-foot code {
+  background: #F1F5F9;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 11.5px;
+}
+
+/* Error / loading state */
+.kaizen-race-page .kr-status-banner {
+  padding: 14px 16px;
+  border-radius: 12px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.kaizen-race-page .kr-status-banner.err {
+  background: var(--kr-rose-soft);
+  color: #991B1B;
+  border: 1px solid #FECACA;
+}
+
+.kaizen-race-page .kr-status-banner.info {
+  background: var(--kr-indigo-soft);
+  color: #3730A3;
+  border: 1px solid #C7D2FE;
+}
+
+/* TV Mode */
+body.kaizen-race-tv-mode .public-layout-header,
+body.kaizen-race-tv-mode .public-layout-footer,
+body.kaizen-race-tv-mode .kaizen-race-page .kr-sim-card,
+body.kaizen-race-tv-mode .kaizen-race-page .kr-rules-foot {
+  display: none;
+}
+
+body.kaizen-race-tv-mode .kaizen-race-page .kr-container {
+  max-width: 1600px;
+}
+
+body.kaizen-race-tv-mode .kaizen-race-page .kr-podium-winner {
+  font-size: 28px;
+}
+
+body.kaizen-race-tv-mode .kaizen-race-page table {
+  font-size: 14px;
+}
+
+body.kaizen-race-tv-mode .kaizen-race-page td {
+  padding: 10px 12px;
+}
+
+/* Mobile Responsive */
+@media (max-width: 980px) {
+  .kaizen-race-page .kr-podium-grid,
+  .kaizen-race-page .kr-boards-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .kaizen-race-page .kr-hero {
+    padding: 14px 14px 16px;
+  }
+  .kaizen-race-page .kr-main {
+    padding: 14px 12px 28px;
+  }
+  .kaizen-race-page .kr-brand-title {
+    font-size: 17px;
+  }
+  .kaizen-race-page .kr-podium-winner {
+    font-size: 19px;
+  }
+  .kaizen-race-page .kr-stat-mini-val {
+    font-size: 17px;
+  }
+  .kaizen-race-page .kr-sim-select {
+    width: 100%;
+    min-width: 0;
+  }
+  .kaizen-race-page .kr-search-input {
+    width: 100%;
+  }
+  .kaizen-race-page .hide-xs {
+    display: none;
+  }
+}

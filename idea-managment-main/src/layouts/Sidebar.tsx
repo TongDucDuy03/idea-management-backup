@@ -1,5 +1,5 @@
-import { logout } from '../api/config';
-import React, { useState } from 'react';
+import api, { logout } from '../api/config';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Box,
@@ -25,11 +25,11 @@ import {
   ChevronRight as ChevronRightIcon,
   Menu as MenuIcon,
   Home as HomeIcon,
+  EmojiEvents as EmojiEventsIcon,
 } from '@mui/icons-material';
-import { COLORS } from '../theme/theme';
 
-const SIDEBAR_WIDTH = 260;
-const SIDEBAR_COLLAPSED_WIDTH = 72;
+const SIDEBAR_WIDTH = 220;
+const SIDEBAR_COLLAPSED_WIDTH = 68;
 
 interface SidebarProps {
   isViewOnly?: boolean;
@@ -42,6 +42,26 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [hasSession, setHasSession] = useState(!isViewOnly);
+
+  useEffect(() => {
+    if (!isViewOnly) {
+      setHasSession(true);
+      return;
+    }
+    let active = true;
+    api
+      .get('/auth/session')
+      .then((res) => {
+        if (active) setHasSession(Boolean(res.data?.user));
+      })
+      .catch(() => {
+        if (active) setHasSession(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isViewOnly]);
 
   const menuItems = [
     {
@@ -54,13 +74,23 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
       icon: <AssessmentIcon />,
       path: isViewOnly ? '/statistics-view' : '/statistics',
     },
+    {
+      label: 'Đường đua Kaizen',
+      icon: <EmojiEventsIcon />,
+      path: '/race-view',
+    },
   ];
 
   const isActive = (path: string) => location.pathname === path;
 
   const handleLogout = async () => {
-    try { await logout(); navigate('/login'); }
-    catch { window.alert('Đăng xuất chưa thành công. Vui lòng thử lại.'); }
+    try {
+      await logout();
+      if (isMobile) setMobileOpen(false);
+      navigate('/login');
+    } catch {
+      window.alert('Đăng xuất chưa thành công. Vui lòng thử lại.');
+    }
   };
 
   const sidebarContent = (
@@ -69,9 +99,10 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
-        background: `linear-gradient(180deg, ${COLORS.navy.main} 0%, ${COLORS.slate[800]} 100%)`,
-        color: '#fff',
+        backgroundColor: '#0B1120',
+        color: '#F8FAFC',
         overflow: 'hidden',
+        borderRight: '1px solid rgba(255, 255, 255, 0.08)',
       }}
     >
       {/* Logo Area */}
@@ -80,98 +111,121 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
           display: 'flex',
           alignItems: 'center',
           justifyContent: collapsed && !isMobile ? 'center' : 'space-between',
-          px: collapsed && !isMobile ? 1 : 2.5,
-          py: 2.5,
-          minHeight: 72,
+          px: collapsed && !isMobile ? 1 : 1.5,
+          py: 1.5,
+          minHeight: 56,
+          gap: 1,
         }}
       >
         {(!collapsed || isMobile) && (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
             <Box
               component="img"
               src="/vico-logo.png"
               alt="VICO"
               sx={{
-                width: 36,
-                height: 36,
-                borderRadius: '10px',
+                height: 24,
+                width: 'auto',
+                maxWidth: 54,
                 objectFit: 'contain',
-                backgroundColor: 'rgba(255,255,255,0.1)',
-                p: 0.5,
+                backgroundColor: '#FFFFFF',
+                borderRadius: '6px',
+                px: 0.625,
+                py: 0.25,
+                flexShrink: 0,
               }}
             />
-            <Box>
+            <Box sx={{ minWidth: 0 }}>
               <Typography
-                variant="h6"
                 sx={{
-                  fontWeight: 800,
-                  fontSize: '1.1rem',
-                  letterSpacing: '-0.02em',
-                  lineHeight: 1.2,
-                  background: 'linear-gradient(135deg, #fff 0%, #93c5fd 100%)',
-                  WebkitBackgroundClip: 'text',
-                  WebkitTextFillColor: 'transparent',
+                  fontWeight: 600,
+                  fontSize: '0.8125rem',
+                  letterSpacing: '-0.01em',
+                  lineHeight: 1.25,
+                  color: '#F8FAFC',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                VICO
+                Quản lý Kaizen
               </Typography>
               <Typography
                 variant="caption"
                 sx={{
-                  color: COLORS.slate[400],
-                  fontSize: '0.65rem',
-                  letterSpacing: '0.05em',
-                  textTransform: 'uppercase',
+                  color: '#94A3B8',
+                  fontSize: '0.6875rem',
+                  lineHeight: 1.25,
+                  display: 'block',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                Ý tưởng Cải tiến
+                Ý tưởng cải tiến
               </Typography>
             </Box>
           </Box>
         )}
         {!isMobile && (
           <IconButton
+            size="small"
             onClick={() => setCollapsed(!collapsed)}
+            aria-label={collapsed ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
             sx={{
-              color: COLORS.slate[400],
-              '&:hover': { color: '#fff', backgroundColor: 'rgba(255,255,255,0.1)' },
+              width: 24,
+              height: 24,
+              p: 0.25,
+              color: '#94A3B8',
+              borderRadius: '6px',
+              flexShrink: 0,
+              transition: 'background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1)',
+              '&:hover': { color: '#F8FAFC', backgroundColor: 'rgba(255, 255, 255, 0.08)' },
             }}
           >
-            {collapsed ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+            {collapsed ? <ChevronRightIcon sx={{ fontSize: 17 }} /> : <ChevronLeftIcon sx={{ fontSize: 17 }} />}
           </IconButton>
         )}
       </Box>
 
-      <Divider sx={{ borderColor: 'rgba(255,255,255,0.08)', mx: 2 }} />
+      <Divider sx={{ borderColor: 'rgba(255, 255, 255, 0.08)', mx: 1.5 }} />
 
       {/* Navigation */}
-      <List sx={{ flex: 1, px: 1.5, py: 2 }}>
+      <List sx={{ flex: 1, px: 1.25, py: 1.75 }}>
         {/* Home link */}
         <ListItem disablePadding sx={{ mb: 0.5 }}>
-          <Tooltip title={collapsed && !isMobile ? 'Trang chủ' : ''} placement="right" arrow>
+          <Tooltip
+            title={collapsed && !isMobile ? 'Trang chủ' : ''}
+            disableHoverListener={!(collapsed && !isMobile)}
+            disableFocusListener={!(collapsed && !isMobile)}
+            disableTouchListener={!(collapsed && !isMobile)}
+            placement="right"
+            arrow
+          >
             <ListItemButton
-              onClick={() => navigate('/')}
+              aria-current={isActive('/') ? 'page' : undefined}
+              onClick={() => {
+                navigate('/');
+                if (isMobile) setMobileOpen(false);
+              }}
               sx={{
-                borderRadius: '10px',
-                minHeight: 44,
+                borderRadius: '8px',
+                minHeight: 36,
                 justifyContent: collapsed && !isMobile ? 'center' : 'flex-start',
-                px: collapsed && !isMobile ? 1.5 : 2,
-                color: COLORS.slate[400],
-                transition: 'all 0.2s ease',
+                px: collapsed && !isMobile ? 1 : 1.25,
+                py: 0.5,
+                color: '#94A3B8',
+                transition: 'background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1)',
                 '&:hover': {
-                  backgroundColor: 'rgba(255,255,255,0.08)',
-                  color: '#fff',
+                  backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                  color: '#F8FAFC',
                 },
               }}
             >
               <ListItemIcon
                 sx={{
-                  minWidth: collapsed && !isMobile ? 0 : 40,
+                  minWidth: collapsed && !isMobile ? 0 : 30,
                   color: 'inherit',
                   justifyContent: 'center',
                 }}
               >
-                <HomeIcon fontSize="small" />
+                <HomeIcon sx={{ fontSize: 18 }} />
               </ListItemIcon>
               {(!collapsed || isMobile) && (
                 <ListItemText
@@ -186,20 +240,17 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
           </Tooltip>
         </ListItem>
 
-        <Divider sx={{ borderColor: 'rgba(255,255,255,0.06)', my: 1, mx: 1 }} />
-
         {(!collapsed || isMobile) && (
           <Typography
             variant="caption"
             sx={{
-              px: 2,
-              py: 1,
+              px: 1.25,
+              mt: 2,
+              mb: 0.75,
               display: 'block',
-              color: COLORS.slate[500],
-              textTransform: 'uppercase',
-              letterSpacing: '0.08em',
-              fontSize: '0.65rem',
-              fontWeight: 700,
+              color: '#94A3B8',
+              fontSize: '0.75rem',
+              fontWeight: 500,
             }}
           >
             Quản lý
@@ -210,27 +261,33 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
           const active = isActive(item.path);
           return (
             <ListItem key={item.path} disablePadding sx={{ mb: 0.5 }}>
-              <Tooltip title={collapsed && !isMobile ? item.label : ''} placement="right" arrow>
+              <Tooltip
+                title={collapsed && !isMobile ? item.label : ''}
+                disableHoverListener={!(collapsed && !isMobile)}
+                disableFocusListener={!(collapsed && !isMobile)}
+                disableTouchListener={!(collapsed && !isMobile)}
+                placement="right"
+                arrow
+              >
                 <ListItemButton
+                  aria-current={active ? 'page' : undefined}
                   onClick={() => {
                     navigate(item.path);
                     if (isMobile) setMobileOpen(false);
                   }}
                   sx={{
-                    borderRadius: '10px',
-                    minHeight: 44,
+                    position: 'relative',
+                    borderRadius: '8px',
+                    minHeight: 38,
                     justifyContent: collapsed && !isMobile ? 'center' : 'flex-start',
-                    px: collapsed && !isMobile ? 1.5 : 2,
-                    backgroundColor: active
-                      ? 'rgba(59, 130, 246, 0.15)'
-                      : 'transparent',
-                    color: active ? '#fff' : COLORS.slate[400],
-                    transition: 'all 0.2s ease',
+                    px: collapsed && !isMobile ? 1 : 1.25,
+                    py: 0.625,
+                    backgroundColor: active ? 'rgba(37, 99, 235, 0.22)' : 'transparent',
+                    color: active ? '#FFFFFF' : '#94A3B8',
+                    transition: 'background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1)',
                     '&:hover': {
-                      backgroundColor: active
-                        ? 'rgba(59, 130, 246, 0.2)'
-                        : 'rgba(255,255,255,0.08)',
-                      color: '#fff',
+                      backgroundColor: active ? 'rgba(37, 99, 235, 0.28)' : 'rgba(255, 255, 255, 0.06)',
+                      color: '#FFFFFF',
                     },
                     ...(active && {
                       '&::before': {
@@ -242,16 +299,17 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
                         width: 3,
                         height: 20,
                         borderRadius: '0 3px 3px 0',
-                        backgroundColor: COLORS.blue[400],
+                        backgroundColor: '#60A5FA',
                       },
                     }),
                   }}
                 >
                   <ListItemIcon
                     sx={{
-                      minWidth: collapsed && !isMobile ? 0 : 40,
-                      color: active ? COLORS.blue[400] : 'inherit',
+                      minWidth: collapsed && !isMobile ? 0 : 30,
+                      color: active ? '#60A5FA' : 'inherit',
                       justifyContent: 'center',
+                      '& .MuiSvgIcon-root': { fontSize: 19 },
                     }}
                   >
                     {item.icon}
@@ -273,33 +331,41 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
       </List>
 
       {/* Footer / Logout */}
-      <Box sx={{ px: 1.5, pb: 2 }}>
-        <Divider sx={{ borderColor: 'rgba(255,255,255,0.08)', mb: 2 }} />
-        {!isViewOnly && (
-          <Tooltip title={collapsed && !isMobile ? 'Đăng xuất' : ''} placement="right" arrow>
+      <Box sx={{ px: 1.25, pb: 1.75 }}>
+        <Divider sx={{ borderColor: 'rgba(255, 255, 255, 0.08)', mb: 1.25 }} />
+        {(!isViewOnly || hasSession) && (
+          <Tooltip
+            title={collapsed && !isMobile ? 'Đăng xuất' : ''}
+            disableHoverListener={!(collapsed && !isMobile)}
+            disableFocusListener={!(collapsed && !isMobile)}
+            disableTouchListener={!(collapsed && !isMobile)}
+            placement="right"
+            arrow
+          >
             <ListItemButton
               onClick={handleLogout}
               sx={{
-                borderRadius: '10px',
-                minHeight: 44,
+                borderRadius: '8px',
+                minHeight: 36,
                 justifyContent: collapsed && !isMobile ? 'center' : 'flex-start',
-                px: collapsed && !isMobile ? 1.5 : 2,
-                color: COLORS.slate[400],
-                transition: 'all 0.2s ease',
+                px: collapsed && !isMobile ? 1 : 1.25,
+                py: 0.5,
+                color: '#94A3B8',
+                transition: 'background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1)',
                 '&:hover': {
-                  backgroundColor: 'rgba(239, 68, 68, 0.1)',
-                  color: COLORS.red[400],
+                  backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                  color: '#F87171',
                 },
               }}
             >
               <ListItemIcon
                 sx={{
-                  minWidth: collapsed && !isMobile ? 0 : 40,
+                  minWidth: collapsed && !isMobile ? 0 : 30,
                   color: 'inherit',
                   justifyContent: 'center',
                 }}
               >
-                <LogoutIcon fontSize="small" />
+                <LogoutIcon sx={{ fontSize: 18 }} />
               </ListItemIcon>
               {(!collapsed || isMobile) && (
                 <ListItemText
@@ -314,41 +380,44 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
           </Tooltip>
         )}
 
-        {/* Admin avatar */}
+        {/* User role badge */}
         {(!collapsed || isMobile) && (
           <Box
             sx={{
               display: 'flex',
               alignItems: 'center',
-              gap: 1.5,
-              px: 2,
-              py: 1.5,
+              gap: 1,
+              px: 1.25,
+              py: 0.875,
               mt: 1,
-              borderRadius: '10px',
-              backgroundColor: 'rgba(255,255,255,0.05)',
+              borderRadius: '8px',
+              backgroundColor: 'rgba(255, 255, 255, 0.04)',
+              border: '1px solid rgba(255, 255, 255, 0.08)',
             }}
           >
             <Avatar
               sx={{
-                width: 32,
-                height: 32,
-                backgroundColor: COLORS.blue[500],
-                fontSize: '0.8rem',
-                fontWeight: 700,
+                width: 28,
+                height: 28,
+                backgroundColor: '#1E293B',
+                color: '#F8FAFC',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
               }}
             >
               {isViewOnly ? 'V' : 'A'}
             </Avatar>
-            <Box>
+            <Box sx={{ minWidth: 0 }}>
               <Typography
                 variant="body2"
-                sx={{ color: '#fff', fontWeight: 600, fontSize: '0.8rem', lineHeight: 1.2 }}
+                sx={{ color: '#F8FAFC', fontWeight: 500, fontSize: '0.8125rem', lineHeight: 1.2 }}
               >
                 {isViewOnly ? 'Chỉ xem' : 'Admin'}
               </Typography>
               <Typography
                 variant="caption"
-                sx={{ color: COLORS.slate[500], fontSize: '0.7rem' }}
+                sx={{ color: '#94A3B8', fontSize: '0.75rem', lineHeight: 1.25, display: 'block' }}
               >
                 {isViewOnly ? 'Chế độ xem' : 'Quản trị viên'}
               </Typography>
@@ -359,24 +428,29 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
     </Box>
   );
 
-  // Mobile: hamburger menu button
+  // Mobile: compact hamburger menu button scrolling naturally with page header
   const mobileMenuButton = isMobile ? (
     <IconButton
       onClick={() => setMobileOpen(true)}
+      aria-label="Mở menu điều hướng"
       sx={{
-        position: 'fixed',
-        top: 16,
-        left: 16,
-        zIndex: 1300,
-        backgroundColor: COLORS.navy.main,
-        color: '#fff',
-        boxShadow: '0 4px 14px rgba(0,0,0,0.3)',
+        width: 40,
+        height: 40,
+        position: 'absolute',
+        top: 8,
+        left: 12,
+        zIndex: 1200,
+        backgroundColor: '#0B1120',
+        color: '#F8FAFC',
+        border: '1px solid rgba(255, 255, 255, 0.12)',
+        borderRadius: '8px',
+        boxShadow: '0 1px 2px rgba(15, 23, 42, 0.16)',
         '&:hover': {
-          backgroundColor: COLORS.slate[800],
+          backgroundColor: '#1E293B',
         },
       }}
     >
-      <MenuIcon />
+      <MenuIcon sx={{ fontSize: 20 }} />
     </IconButton>
   ) : null;
 
@@ -390,10 +464,11 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
       {!isMobile && (
         <Box
           component="nav"
+          aria-label="Menu điều hướng chính"
           sx={{
             width: sidebarWidth,
             flexShrink: 0,
-            transition: 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+            transition: 'width 200ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         >
           <Drawer
@@ -403,7 +478,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isViewOnly = false }) => {
               '& .MuiDrawer-paper': {
                 width: sidebarWidth,
                 boxSizing: 'border-box',
-                transition: 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+                transition: 'width 200ms cubic-bezier(0.22, 1, 0.36, 1)',
                 overflow: 'hidden',
                 borderRight: 'none',
               },

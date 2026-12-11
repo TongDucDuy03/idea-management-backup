@@ -36,16 +36,16 @@ interface IdeaHistoryTimelineProps {
 
 const SOURCE_META: Record<
   IdeaHistorySource,
-  { label: string; color: 'default' | 'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info' }
+  { label: string; bg: string; fg: string; border: string }
 > = {
-  public_submit: { label: 'Nộp công khai', color: 'info' },
-  admin_create: { label: 'Admin tạo', color: 'info' },
-  admin_edit: { label: 'Sửa tay', color: 'primary' },
-  payment_toggle: { label: 'Thanh toán', color: 'success' },
-  excel_import: { label: 'Import Excel', color: 'secondary' },
-  odoo_sync: { label: 'Đồng bộ Odoo', color: 'warning' },
-  a3_report: { label: 'Báo cáo A3', color: 'primary' },
-  admin_delete: { label: 'Xóa', color: 'error' },
+  public_submit: { label: 'Nộp công khai', bg: '#F0F9FF', fg: '#0369A1', border: '#BAE6FD' },
+  admin_create: { label: 'Admin tạo', bg: '#EFF6FF', fg: '#1D4ED8', border: '#BFDBFE' },
+  admin_edit: { label: 'Sửa tay', bg: '#F8FAFC', fg: '#334155', border: '#CBD5E1' },
+  payment_toggle: { label: 'Thanh toán', bg: '#ECFDF5', fg: '#047857', border: '#A7F3D0' },
+  excel_import: { label: 'Import Excel', bg: '#F1F5F9', fg: '#334155', border: '#CBD5E1' },
+  odoo_sync: { label: 'Đồng bộ Odoo', bg: '#FFFBEB', fg: '#B45309', border: '#FDE68A' },
+  a3_report: { label: 'Báo cáo A3', bg: '#EFF6FF', fg: '#1D4ED8', border: '#BFDBFE' },
+  admin_delete: { label: 'Xóa', bg: '#FEF2F2', fg: '#B91C1C', border: '#FECACA' },
 };
 
 const CURRENCY_FIELDS = new Set(['benefitValue', 'rewardAmount']);
@@ -225,17 +225,31 @@ const IdeaHistoryTimeline: React.FC<IdeaHistoryTimelineProps> = ({
         </Button>
       </Box>
 
+      <Box sx={{ position: 'relative', pl: 2.5, display: 'flex', flexDirection: 'column', gap: 1.5, '&::before': { content: '""', position: 'absolute', left: 7, top: 12, bottom: 12, width: '1.5px', bgcolor: '#E2E8F0' } }}>
       {items.map((entry) => {
-        const sourceMeta = SOURCE_META[entry.source] || { label: entry.source, color: 'default' as const };
+        const sourceMeta = SOURCE_META[entry.source] || { label: entry.source, bg: '#F8FAFC', fg: '#475569', border: '#E2E8F0' };
         return (
           <Paper
             key={entry._id}
             variant="outlined"
             sx={{
-              p: 2,
-              backgroundColor: '#fff',
-              borderColor: '#e2e8f0',
-              borderRadius: 2,
+              position: 'relative',
+              p: 1.75,
+              backgroundColor: '#FFFFFF',
+              borderColor: '#E2E8F0',
+              borderRadius: '10px',
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                left: -21,
+                top: 18,
+                width: 9,
+                height: 9,
+                borderRadius: '50%',
+                bgcolor: sourceMeta.fg,
+                border: '2px solid #FFFFFF',
+                boxShadow: '0 0 0 1px #CBD5E1',
+              },
             }}
           >
             {/* Header row */}
@@ -246,27 +260,32 @@ const IdeaHistoryTimeline: React.FC<IdeaHistoryTimelineProps> = ({
                 alignItems: 'center',
                 flexWrap: 'wrap',
                 gap: 1,
-                mb: 1,
+                mb: 0.75,
               }}
             >
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
                 <Chip
                   size="small"
                   label={sourceMeta.label}
-                  color={sourceMeta.color}
-                  variant="outlined"
-                  sx={{ fontWeight: 600, height: 22 }}
+                  sx={{
+                    fontWeight: 600,
+                    fontSize: '0.72rem',
+                    height: 22,
+                    bgcolor: sourceMeta.bg,
+                    color: sourceMeta.fg,
+                    border: `1px solid ${sourceMeta.border}`,
+                  }}
                 />
                 <Tooltip title={entry.actor.ip ? `IP: ${entry.actor.ip}` : ''}>
                   <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
-                    <PersonOutlineIcon sx={{ fontSize: 16, color: '#64748b' }} />
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a' }}>
+                    <PersonOutlineIcon sx={{ fontSize: 15, color: '#64748B' }} />
+                    <Typography variant="body2" sx={{ fontWeight: 600, color: '#0F172A', fontSize: '0.8125rem' }}>
                       {entry.actor.username}
                     </Typography>
                   </Box>
                 </Tooltip>
               </Box>
-              <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 500 }}>
+              <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
                 {formatDateTime(entry.createdAt)}
               </Typography>
             </Box>
@@ -369,6 +388,7 @@ const IdeaHistoryTimeline: React.FC<IdeaHistoryTimelineProps> = ({
           </Paper>
         );
       })}
+      </Box>
 
       {items.length < total && (
         <Box sx={{ textAlign: 'center', pt: 0.5 }}>

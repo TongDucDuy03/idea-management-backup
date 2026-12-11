@@ -726,28 +726,28 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
       >
         <Box
           sx={{
-            minHeight: 64,
-            px: 2,
+            minHeight: 60,
+            px: 2.5,
             py: 1,
             display: 'flex',
             alignItems: 'center',
             gap: 1,
             flexWrap: 'wrap',
-            backgroundColor: '#fff',
-            borderBottom: '1px solid #cbd5e1',
+            backgroundColor: '#FFFFFF',
+            borderBottom: '1px solid #E2E8F0',
           }}
         >
-          <IconButton aria-label="Đóng trình chỉnh sửa A3" onClick={onClose}>
-            <Close />
+          <IconButton aria-label="Đóng trình chỉnh sửa A3" onClick={onClose} size="small" sx={{ color: '#475569' }}>
+            <Close fontSize="small" />
           </IconButton>
-          <Box sx={{ mr: 'auto' }}>
-            <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>Xem trước & căn chỉnh A3</Typography>
-            <Typography variant="caption" color="text.secondary">
+          <Box sx={{ mr: 'auto', ml: 0.5 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600, color: '#0F172A', lineHeight: 1.25 }}>Xem trước & căn chỉnh A3</Typography>
+            <Typography variant="caption" sx={{ color: '#64748B' }}>
               Kéo đường xanh để đổi kích thước · Kéo tiêu đề ô để hoán đổi vị trí
             </Typography>
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mx: 1, minWidth: 180 }}>
-            <Typography variant="caption" sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Thu phóng:</Typography>
+            <Typography variant="caption" sx={{ fontWeight: 600, color: '#475569', whiteSpace: 'nowrap' }}>Thu phóng:</Typography>
             <Slider
               size="small"
               min={30}
@@ -761,17 +761,18 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
             />
             <Button size="small" variant={zoom === 'fit' ? 'contained' : 'outlined'} onClick={() => setZoom('fit')} sx={{ minWidth: 42, px: 1 }}>Fit</Button>
           </Box>
-          <Button startIcon={<AutoFixHigh />} onClick={handleAutoBalance}>Tự cân đối</Button>
-          <Button startIcon={<RestartAlt />} onClick={handleReset}>Khôi phục</Button>
-          <Button startIcon={<Save />} onClick={() => handleSaveLayout(false)}>Lưu báo cáo này</Button>
-          <Button variant="outlined" onClick={() => handleSaveLayout(true)}>Đặt làm mặc định</Button>
+          <Button size="small" startIcon={<AutoFixHigh fontSize="small" />} onClick={handleAutoBalance}>Tự cân đối</Button>
+          <Button size="small" startIcon={<RestartAlt fontSize="small" />} onClick={handleReset}>Khôi phục</Button>
+          <Button size="small" startIcon={<Save fontSize="small" />} onClick={() => handleSaveLayout(false)}>Lưu báo cáo này</Button>
+          <Button size="small" variant="outlined" onClick={() => handleSaveLayout(true)}>Đặt làm mặc định</Button>
           <Button
+            size="small"
             variant="contained"
-            startIcon={<Download />}
+            startIcon={<Download fontSize="small" />}
             disabled={exporting}
             onClick={handleExport}
           >
-            {exporting ? 'Đang xử lý...' : 'Lưu và xuất PDF'}
+            {exporting ? 'Đang xử lý...' : 'Xuất PDF'}
           </Button>
         </Box>
 

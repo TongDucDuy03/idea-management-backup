@@ -38,7 +38,6 @@ import {
   ArrowForward,
   ArrowBack,
   Send,
-  Celebration,
   ContentCopy,
   RestartAlt,
 } from '@mui/icons-material';
@@ -91,20 +90,19 @@ const loadDraft = () => {
 // Custom step connector
 const CustomConnector = styled(StepConnector)(() => ({
   '&.MuiStepConnector-root': {
-    top: 22,
+    top: 18,
   },
   '& .MuiStepConnector-line': {
-    height: 3,
+    height: 2,
     border: 0,
-    backgroundColor: COLORS.slate[200],
-    borderRadius: 2,
-    transition: 'all 0.3s ease',
+    backgroundColor: '#E2E8F0',
+    borderRadius: 1,
   },
   '&.Mui-active .MuiStepConnector-line': {
-    backgroundColor: COLORS.blue[500],
+    backgroundColor: '#1D4ED8',
   },
   '&.Mui-completed .MuiStepConnector-line': {
-    backgroundColor: COLORS.emerald[500],
+    backgroundColor: '#059669',
   },
 }));
 
@@ -112,39 +110,36 @@ const CustomConnector = styled(StepConnector)(() => ({
 function CustomStepIcon(props: { active?: boolean; completed?: boolean; icon?: React.ReactNode; stepIndex: number }) {
   const { active = false, completed = false } = props;
   const icons: Record<number, React.ReactElement> = {
-    0: <Person sx={{ fontSize: 20 }} />,
-    1: <Lightbulb sx={{ fontSize: 20 }} />,
-    2: <PhotoCamera sx={{ fontSize: 20 }} />,
+    0: <Person sx={{ fontSize: 18 }} />,
+    1: <Lightbulb sx={{ fontSize: 18 }} />,
+    2: <PhotoCamera sx={{ fontSize: 18 }} />,
   };
 
   return (
     <Box
       sx={{
-        width: 44,
-        height: 44,
-        borderRadius: '12px',
+        width: 36,
+        height: 36,
+        borderRadius: '8px',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
         ...(completed && {
-          backgroundColor: COLORS.emerald[500],
-          color: '#fff',
-          boxShadow: `0 4px 12px ${COLORS.emerald[500]}40`,
+          backgroundColor: '#059669',
+          color: '#FFFFFF',
         }),
         ...(active && {
-          backgroundColor: COLORS.blue[500],
-          color: '#fff',
-          boxShadow: `0 4px 12px ${COLORS.blue[500]}40`,
-          transform: 'scale(1.05)',
+          backgroundColor: '#1D4ED8',
+          color: '#FFFFFF',
         }),
         ...(!active && !completed && {
-          backgroundColor: COLORS.slate[100],
-          color: COLORS.slate[400],
+          backgroundColor: '#F1F5F9',
+          border: '1px solid #E2E8F0',
+          color: '#64748B',
         }),
       }}
     >
-      {completed ? <CheckCircle sx={{ fontSize: 20 }} /> : icons[props.stepIndex]}
+      {completed ? <CheckCircle sx={{ fontSize: 18 }} /> : icons[props.stepIndex]}
     </Box>
   );
 }
@@ -433,12 +428,12 @@ const IdeaForm: React.FC = () => {
       />
 
       <FormControl fullWidth error={!!errors.department} required>
-        <InputLabel style={{ fontSize: '16px' }}>Đơn vị / Phòng / Xưởng làm việc *</InputLabel>
+        <InputLabel style={{ fontSize: '16px' }}>Đơn vị / Phòng / Xưởng làm việc</InputLabel>
         <Select
           name="department"
           value={formData.department}
           onChange={handleSelectChange}
-          label="Đơn vị / Phòng / Xưởng làm việc *"
+          label="Đơn vị / Phòng / Xưởng làm việc"
           style={{ fontSize: '16px' }}
           sx={{ borderRadius: '10px', minHeight: 52 }}
         >
@@ -457,33 +452,34 @@ const IdeaForm: React.FC = () => {
 
       {/* Mobile-friendly Support Card */}
       <Card
+        elevation={0}
         sx={{
-          background: `linear-gradient(135deg, ${COLORS.blue[50]} 0%, #ffffff 100%)`,
-          border: `1px solid ${COLORS.blue[100]}`,
-          borderRadius: '14px',
-          mt: 1,
+          backgroundColor: '#F8FAFC',
+          border: '1px solid #E2E8F0',
+          borderRadius: '10px',
+          mt: 0.5,
         }}
       >
-        <CardContent sx={{ py: 2, px: 2.5, '&:last-child': { pb: 2 } }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+        <CardContent sx={{ py: 1.75, px: 2, '&:last-child': { pb: 1.75 } }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
             <Box
               sx={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                width: 42,
-                height: 42,
-                borderRadius: '12px',
-                backgroundColor: COLORS.blue[100],
-                color: COLORS.blue[600],
+                width: 38,
+                height: 38,
+                borderRadius: '8px',
+                backgroundColor: '#EFF6FF',
+                color: '#1D4ED8',
                 flexShrink: 0,
               }}
             >
               <ContactSupport fontSize="small" />
             </Box>
             <Box sx={{ flex: 1 }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 700, color: COLORS.navy.main, fontSize: '0.875rem' }}>
-                Cần người hỗ trợ điền form?
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', fontSize: '0.84375rem' }}>
+                Cần hỗ trợ hướng dẫn điền đề xuất?
               </Typography>
               <Link
                 href="https://zalo.me/0943490500"
@@ -493,16 +489,17 @@ const IdeaForm: React.FC = () => {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 0.5,
-                  color: COLORS.blue[600],
+                  color: '#1D4ED8',
                   textDecoration: 'none',
-                  fontWeight: 700,
-                  fontSize: '0.9rem',
+                  fontWeight: 600,
+                  fontSize: '0.875rem',
+                  fontVariantNumeric: 'tabular-nums',
                   mt: 0.25,
                   '&:hover': { textDecoration: 'underline' },
                 }}
               >
-                <Phone sx={{ fontSize: 16 }} />
-                Zalo: 0943 490 500 (Hà - Cải tiến)
+                <Phone sx={{ fontSize: 15 }} />
+                Zalo: 0943 490 500 (Phòng Cải tiến)
               </Link>
             </Box>
           </Box>
@@ -577,25 +574,25 @@ const IdeaForm: React.FC = () => {
           rel="noopener noreferrer"
           variant="outlined"
           size="small"
-          startIcon={<AutoAwesome sx={{ color: '#8b5cf6' }} />}
-          endIcon={<OpenInNew sx={{ fontSize: '15px !important' }} />}
+          startIcon={<AutoAwesome sx={{ fontSize: 16, color: '#1D4ED8' }} />}
+          endIcon={<OpenInNew sx={{ fontSize: '14px !important', color: '#64748B' }} />}
           sx={{
-            borderRadius: '10px',
+            borderRadius: '8px',
             textTransform: 'none',
-            fontWeight: 700,
-            borderColor: '#c4b5fd',
-            color: '#6d28d9',
-            backgroundColor: '#f5f3ff',
+            fontWeight: 500,
+            borderColor: '#CBD5E1',
+            color: '#0F172A',
+            backgroundColor: '#F8FAFC',
             '&:hover': {
-              borderColor: '#8b5cf6',
-              backgroundColor: '#ede9fe',
+              borderColor: '#94A3B8',
+              backgroundColor: '#F1F5F9',
             },
           }}
         >
           Viết lại rõ ràng hơn
         </Button>
-        <Typography variant="caption" sx={{ color: COLORS.slate[500] }}>
-          Mở trợ lý Gemini để được hướng dẫn hoàn thiện ý tưởng rõ ràng, súc tích hơn.
+        <Typography variant="caption" sx={{ color: '#64748B' }}>
+          Mở trợ lý Gemini để gợi ý cách diễn đạt đề xuất rõ ràng, mạch lạc hơn.
         </Typography>
       </Box>
 
@@ -689,8 +686,8 @@ const IdeaForm: React.FC = () => {
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
                     Chụp trực tiếp hoặc chọn từ thư viện ảnh
                   </Typography>
-                  <Button variant="outlined" component="span" fullWidth sx={{ borderRadius: '10px', minHeight: 44, fontWeight: 600 }}>
-                    📷 Chọn / Chụp ảnh
+                  <Button variant="outlined" component="span" fullWidth sx={{ borderRadius: '8px', minHeight: 40, fontWeight: 600 }}>
+                    Chọn / Chụp ảnh
                   </Button>
                   <input type="file" accept="image/*" hidden onChange={(e) => handleImageChange(e, 'beforeImage')} />
                 </Box>
@@ -748,8 +745,8 @@ const IdeaForm: React.FC = () => {
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
                     Có thể bổ sung ảnh kết quả sau khi ý tưởng được triển khai
                   </Typography>
-                  <Button variant="outlined" component="span" fullWidth color="success" sx={{ borderRadius: '10px', minHeight: 44, fontWeight: 600 }}>
-                    📷 Chọn / Chụp ảnh
+                  <Button variant="outlined" component="span" fullWidth color="success" sx={{ borderRadius: '8px', minHeight: 40, fontWeight: 600 }}>
+                    Chọn / Chụp ảnh
                   </Button>
                   <input type="file" accept="image/*" hidden onChange={(e) => handleImageChange(e, 'afterImage')} />
                 </Box>
@@ -769,61 +766,61 @@ const IdeaForm: React.FC = () => {
 
   const renderSummary = () => (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <Card sx={{ borderRadius: '16px', border: `1px solid ${COLORS.slate[200]}`, boxShadow: '0 8px 24px rgba(15, 23, 42, 0.06)' }}>
+      <Card elevation={0} sx={{ borderRadius: '12px', border: '1px solid #E2E8F0', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)' }}>
         <CardContent sx={{ p: 2.5 }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 800, color: COLORS.navy.main, mb: 2 }}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600, color: '#0F172A', mb: 2 }}>
             Tóm tắt đề xuất
           </Typography>
           <Grid container spacing={2}>
             {formData.fullName && (
               <Grid item xs={12} sm={6}>
-                <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 700 }}>
+                <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 500 }}>
                   Họ và tên
                 </Typography>
-                <Typography variant="body1" sx={{ fontWeight: 700, mt: 0.25, color: COLORS.navy.main }}>
+                <Typography variant="body1" sx={{ fontWeight: 600, mt: 0.25, color: '#0F172A' }}>
                   {formData.fullName}
                 </Typography>
               </Grid>
             )}
             <Grid item xs={12} sm={formData.fullName ? 6 : 12}>
-              <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 700 }}>
+              <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 500 }}>
                 Đơn vị / Phòng ban
               </Typography>
-              <Typography variant="body1" sx={{ fontWeight: 700, mt: 0.25, color: COLORS.navy.main }}>
+              <Typography variant="body1" sx={{ fontWeight: 600, mt: 0.25, color: '#0F172A' }}>
                 {formData.department}
               </Typography>
             </Grid>
             <Grid item xs={12}>
-              <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 700 }}>
+              <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 500 }}>
                 Nội dung ý tưởng
               </Typography>
-              <Typography variant="body2" sx={{ mt: 0.5, whiteSpace: 'pre-wrap', lineHeight: 1.6, color: COLORS.slate[800], fontSize: '0.938rem' }}>
+              <Typography variant="body2" sx={{ mt: 0.5, whiteSpace: 'pre-wrap', lineHeight: 1.6, color: '#334155', fontSize: '0.875rem' }}>
                 {formData.idea}
               </Typography>
             </Grid>
             {formData.solution && (
               <Grid item xs={12}>
-                <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 700 }}>
+                <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 500 }}>
                   Thực trạng
                 </Typography>
-                <Typography variant="body2" sx={{ mt: 0.5, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
+                <Typography variant="body2" sx={{ mt: 0.5, whiteSpace: 'pre-wrap', lineHeight: 1.5, color: '#334155' }}>
                   {formData.solution}
                 </Typography>
               </Grid>
             )}
             {formData.benefit && (
               <Grid item xs={12}>
-                <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 700 }}>
+                <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 500 }}>
                   Giải pháp đề xuất
                 </Typography>
-                <Typography variant="body2" sx={{ mt: 0.5, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
+                <Typography variant="body2" sx={{ mt: 0.5, whiteSpace: 'pre-wrap', lineHeight: 1.5, color: '#334155' }}>
                   {formData.benefit}
                 </Typography>
               </Grid>
             )}
             {(formData.beforeImage || formData.afterImage) && (
               <Grid item xs={12}>
-                <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 700, display: 'block', mb: 1 }}>
+                <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 500, display: 'block', mb: 1 }}>
                   Hình ảnh đính kèm
                 </Typography>
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
@@ -856,44 +853,67 @@ const IdeaForm: React.FC = () => {
       {/* Success Banner */}
       {success && (
         <Card
-          className="animate-scaleIn"
+          elevation={0}
           sx={{
             mb: 3,
-            background: `linear-gradient(135deg, ${COLORS.emerald[50]} 0%, #ffffff 100%)`,
-            border: `2px solid ${COLORS.emerald[400]}`,
-            borderRadius: '16px',
+            maxWidth: 540,
+            mx: 'auto',
+            backgroundColor: '#FFFFFF',
+            border: '1px solid #E2E8F0',
+            borderTop: '4px solid #059669',
+            borderRadius: '12px',
             textAlign: 'center',
+            boxShadow: '0 4px 16px rgba(15, 23, 42, 0.06)',
           }}
         >
-          <CardContent sx={{ py: 3, px: 2 }}>
-            <Celebration sx={{ fontSize: 44, color: COLORS.emerald[500], mb: 1 }} />
-            <Typography variant="h5" sx={{ fontWeight: 800, color: COLORS.emerald[700], mb: 1 }}>
+          <CardContent sx={{ py: 3.5, px: 3 }}>
+            <Box
+              sx={{
+                width: 48,
+                height: 48,
+                borderRadius: '50%',
+                backgroundColor: '#ECFDF5',
+                color: '#059669',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                mb: 1.5,
+              }}
+            >
+              <CheckCircle sx={{ fontSize: 28 }} />
+            </Box>
+            <Typography variant="h5" sx={{ fontWeight: 600, color: '#0F172A', mb: 0.75, fontSize: '1.25rem' }}>
               Gửi ý tưởng thành công! 🎉
             </Typography>
-            <Typography variant="body2" sx={{ mb: 2, color: COLORS.slate[700] }}>
-              Mã ý tưởng của bạn là:
+            <Typography variant="body2" sx={{ mb: 1.5, color: '#475569' }}>
+              Mã số theo dõi đề xuất của bạn:
             </Typography>
-            <Chip
-              label={ideaCode}
-              color="primary"
+            <Box
               sx={{
-                fontSize: { xs: '1.1rem', sm: '1.25rem' },
-                fontWeight: 800,
-                py: 2.5,
-                px: 2,
-                borderRadius: '12px',
-                boxShadow: `0 4px 14px ${COLORS.blue[500]}30`,
+                display: 'inline-block',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                fontSize: { xs: '1.05rem', sm: '1.2rem' },
+                fontWeight: 600,
+                color: '#1D4ED8',
+                backgroundColor: '#EFF6FF',
+                border: '1px solid #BFDBFE',
+                py: 1,
+                px: 2.5,
+                borderRadius: '8px',
+                fontVariantNumeric: 'tabular-nums',
               }}
-            />
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
-              Hãy lưu mã này để đối chiếu với Phòng Cải tiến khi cần.
+            >
+              {ideaCode}
+            </Box>
+            <Typography variant="caption" sx={{ color: '#64748B', display: 'block', mt: 1.75 }}>
+              Lưu lại mã này để tra cứu tiến độ thẩm định hoặc đối chiếu với Phòng Cải tiến.
             </Typography>
-            <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1.5, flexWrap: 'wrap', mt: 2.5 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1.25, flexWrap: 'wrap', mt: 2.5 }}>
               <Button
                 variant="contained"
                 startIcon={copied ? <CheckCircle /> : <ContentCopy />}
                 onClick={handleCopyIdeaCode}
-                sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 700 }}
+                sx={{ borderRadius: '8px', backgroundColor: '#1D4ED8', fontWeight: 500 }}
               >
                 {copied ? 'Đã sao chép' : 'Sao chép mã'}
               </Button>
@@ -901,7 +921,7 @@ const IdeaForm: React.FC = () => {
                 variant="outlined"
                 startIcon={<RestartAlt />}
                 onClick={handleCreateAnother}
-                sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 700 }}
+                sx={{ borderRadius: '8px', borderColor: '#CBD5E1', color: '#334155', fontWeight: 500 }}
               >
                 Gửi thêm ý tưởng
               </Button>
@@ -1025,16 +1045,13 @@ const IdeaForm: React.FC = () => {
                     disabled={submitting}
                     onClick={() => handleSubmit()}
                     sx={{
-                      px: 4,
-                      py: 1.5,
-                      fontWeight: 800,
-                      borderRadius: '12px',
-                      fontSize: '1rem',
-                      background: `linear-gradient(135deg, ${COLORS.blue[500]} 0%, ${COLORS.blue[600]} 100%)`,
-                      boxShadow: `0 4px 14px ${COLORS.blue[500]}40`,
-                      '&:hover': {
-                        boxShadow: `0 6px 20px ${COLORS.blue[500]}50`,
-                      },
+                      px: 3.5,
+                      minHeight: 48,
+                      fontWeight: 600,
+                      borderRadius: '8px',
+                      fontSize: '0.95rem',
+                      backgroundColor: '#1D4ED8',
+                      '&:hover': { backgroundColor: '#1E40AF' },
                     }}
                   >
                     {submitting ? 'Đang gửi ý tưởng...' : '🚀 Gửi ý tưởng ngay'}

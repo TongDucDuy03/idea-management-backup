@@ -83,8 +83,71 @@ export interface Idea {
   expectedCompletionDate?: Date; // Hạn dự kiến hoàn thành (dự kiến)
   netReserveStatus?: string; // Trạng thái duy trì/mở rộng
   reasonNote?: string; // Ghi chú lý do (Đăng/Huy)
+  laborType?: 'Lao động trực tiếp' | 'Lao động gián tiếp' | '';
   updatedAt?: Date | string;
   updatedBy?: string;
+}
+
+export type RaceDataSourceMode = 'auto' | 'mongodb' | 'gsheet';
+export type RaceUnitCategory = 'Trực tiếp' | 'Gián tiếp';
+
+export interface RaceUnitConfig {
+  name: string;
+  hc: number;
+  target: number;
+  cat: RaceUnitCategory;
+  aliases: string[];
+  active: boolean;
+}
+
+export interface RaceScaleTier {
+  maxHc: number | null;
+  factor: number;
+}
+
+export interface RacePrizeTier {
+  unit: number;
+  ind: number;
+  indMin: number;
+}
+
+export interface RaceAuthorAlias {
+  from: string;
+  to: string;
+}
+
+export interface RacePublicConfig {
+  regulationName: string;
+  cutoffDay: number;
+  refreshIntervalSeconds: number;
+  excludedKpiStatuses: string[];
+  prizesK: {
+    month: RacePrizeTier;
+    quarter: RacePrizeTier;
+    year: RacePrizeTier;
+  };
+  scaleTiers: RaceScaleTier[];
+}
+
+export interface RaceConfigData extends Omit<RacePublicConfig, 'prizesK'> {
+  prizes: {
+    month: RacePrizeTier;
+    quarter: RacePrizeTier;
+    year: RacePrizeTier;
+  };
+  dataSource: RaceDataSourceMode;
+  units: RaceUnitConfig[];
+  authorAliases: RaceAuthorAlias[];
+  gsheetCsvUrl: string;
+  gsheetCacheTtlSeconds: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface RaceConfigDiagnostics {
+  totalMongoIdeas: number;
+  unmappedDepartments: Array<{ name: string; count: number }>;
+  envGsheetConfigured: boolean;
 }
 
 export type IdeaHistoryAction =

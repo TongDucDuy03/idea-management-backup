@@ -10,9 +10,19 @@ const router = express.Router();
 router.post(
   '/login',
   requireTrustedOrigin,
-  rateLimit({ windowMs: 15 * 60 * 1000, max: 10, message: 'Quá nhiều lần đăng nhập thất bại. Vui lòng thử lại sau 15 phút.' }),
-  rateLimit({ scope: 'login-account', windowMs: 15 * 60 * 1000, max: 20,
-    keyGenerator: req => typeof req.body?.username === 'string' ? req.body.username.slice(0, 128) : 'invalid' }),
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    skipSuccessfulRequests: true,
+    message: 'Quá nhiều lần đăng nhập thất bại. Vui lòng thử lại sau 15 phút.',
+  }),
+  rateLimit({
+    scope: 'login-account',
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    skipSuccessfulRequests: true,
+    keyGenerator: req => typeof req.body?.username === 'string' ? req.body.username.slice(0, 128) : 'invalid',
+  }),
   login
 );
 

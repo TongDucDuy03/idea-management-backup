@@ -44,7 +44,13 @@ async function editRow(page, code) {
 }
 
 test('anonymous redirects, invalid login, valid login, reload and logout', async ({ page }) => {
-  for (const route of ['/admin', '/statistics', '/admin-view', '/statistics-view']) {
+  await page.goto('/admin-view');
+  await expect(page).toHaveURL(/\/admin-view$/);
+  await expect(page.getByRole('heading', { name: 'Quản lý Ý tưởng', exact: true })).toBeVisible();
+  await page.goto('/statistics-view');
+  await expect(page).toHaveURL(/\/statistics-view$/);
+  await expect(page.getByRole('heading', { name: 'Dashboard Thống kê', exact: true })).toBeVisible();
+  for (const route of ['/admin', '/statistics']) {
     await page.goto(route);
     await expect(page).toHaveURL(/\/login$/);
   }
