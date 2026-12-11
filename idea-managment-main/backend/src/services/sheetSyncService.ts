@@ -7,6 +7,7 @@ import {
   appendSheetRows,
   batchUpdateCells,
   columnIndexToA1,
+  deleteSheetRows,
   escapeSheetNameForA1,
   getSheetConfigInfo,
   isSheetsWriteConfigured,
@@ -692,13 +693,13 @@ function buildRowUpdates(
 /**
  * Ghi một loạt ý tưởng sang Sheet với số lần gọi API tối thiểu: đọc Sheet 1 lần,
  * cập nhật mọi dòng đã có trong 1 lần, thêm mọi dòng mới trong 1 lần.
- * Ý tưởng đã xoá trên Web chỉ được đánh dấu ở cột "Trạng thái đồng bộ", không
- * xoá dòng (tránh làm lệch các cột công thức tham chiếu theo dòng).
+ * Ý tưởng đã xoá trên Web sẽ xoá hẳn dòng tương ứng trên Sheet (không bao giờ
+ * đụng dòng tiêu đề 1), thực hiện sau khi cập nhật/thêm theo thứ tự dòng giảm dần.
  */
 async function writeIdeasToSheet(
   ideas: Array<Record<string, any>>,
   deletedCodes: string[] = []
-): Promise<{ updatedRows: number; appendedRows: number; markedDeleted: number }> {
+): Promise<{ updatedRows: number; appendedRows: number; deletedRows: number }> {
   const cfg = getSheetConfigInfo();
   const sheetRef = escapeSheetNameForA1(cfg.sheetName);
   const [rows, headerFormulas] = await Promise.all([
@@ -726,12 +727,20 @@ async function writeIdeasToSheet(
   if (codeColIdx < 0) {
     throw new Error('Google Sheet không có cột "Mã ý tưởng" ở dòng tiêu đề 1');
   }
-  const statusColIdx = header.indexOf(SYNC_STATUS_HEADER);
 
   const rowMap = new Map<string, number>();
+  const deletedSet = new Set(
+    deletedCodes.map((c) => String(c || '').trim()).filter(Boolean)
+  );
+  const deletedRowNumsSet = new Set<number>();
+
   for (let i = 1; i < rows.length; i += 1) {
     const code = String(rows[i]?.[codeColIdx] ?? '').trim();
-    if (code && !rowMap.has(code)) rowMap.set(code, i + 1); // 1-based Sheets row index
+    if (!code) continue;
+    if (!rowMap.has(code)) rowMap.set(code, i + 1); // 1-based Sheets row index
+    if (deletedSet.has(code)) {
+      deletedRowNumsSet.add(i + 1);
+    }
   }
 
   const syncStamp = `✓ Web ${formatVnNowLabel()}`;
@@ -749,23 +758,12 @@ async function writeIdeasToSheet(
     }
   }
 
-  let markedDeleted = 0;
-  if (statusColIdx >= 0) {
-    const deletedStamp = `✗ Đã xoá trên Web ${formatVnNowLabel()}`;
-    for (const code of deletedCodes) {
-      const rowNum = rowMap.get(code);
-      if (!rowNum) continue;
-      updates.push({
-        range: `${sheetRef}!${columnIndexToA1(statusColIdx)}${rowNum}`,
-        values: [[deletedStamp]],
-      });
-      markedDeleted += 1;
-    }
-  }
+  const deletedRowNums = Array.from(deletedRowNumsSet).sort((a, b) => b - a);
 
   await batchUpdateCells(updates);
   await appendSheetRows(newRows);
-  return { updatedRows, appendedRows, markedDeleted };
+  await deleteSheetRows(deletedRowNums);
+  return { updatedRows, appendedRows, deletedRows: deletedRowNums.length };
 }
 
 function recordPushSuccess(label: string): void {
@@ -775,7 +773,8 @@ function recordPushSuccess(label: string): void {
 }
 
 function recordPushError(label: string, err: any): void {
-  const msg = err?.message || String(err);
+  const apiMsg = err?.response?.data?.error?.message;
+  const msg = apiMsg ? `${err?.message || 'HTTP error'} (${apiMsg})` : (err?.message || String(err));
   lastSyncState.lastPushError = msg;
   console.error('[GSHEET_SYNC] Failed to push to Google Sheet:', label, msg);
 }

@@ -15,6 +15,7 @@ export interface GoogleSheetsTransport {
   readHeaderFormulas?: () => Promise<string[]>;
   batchUpdateCells: (updates: SheetCellUpdate[]) => Promise<void>;
   appendSheetRows: (rows: any[][]) => Promise<void>;
+  deleteSheetRows?: (rowNumbers1Based: number[]) => Promise<void>;
 }
 
 interface TokenCache {
@@ -24,6 +25,7 @@ interface TokenCache {
 }
 
 let tokenCache: TokenCache | null = null;
+let sheetIdCache: { key: string; sheetId: number } | null = null;
 let cachedSaJson: { path: string; email: string; privateKey: string } | null = null;
 let testTransportOverride: GoogleSheetsTransport | null = null;
 
@@ -320,6 +322,86 @@ async function httpAppendSheetRows(rows: any[][]): Promise<void> {
   await axios.post(
     url,
     { values: rows },
+    {
+      headers: { Authorization: `Bearer ${token}` },
+      timeout: 25000,
+    }
+  );
+}
+
+async function resolveSheetId(
+  creds: { spreadsheetId: string; sheetName: string },
+  token: string
+): Promise<number> {
+  const key = `${creds.spreadsheetId}:${creds.sheetName}`;
+  if (sheetIdCache && sheetIdCache.key === key) {
+    return sheetIdCache.sheetId;
+  }
+
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    creds.spreadsheetId
+  )}?fields=sheets(properties(sheetId,title))`;
+  const res = await axios.get<{
+    sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+  }>(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    timeout: 25000,
+  });
+
+  const found = (res.data?.sheets || []).find(
+    (s) => s?.properties?.title === creds.sheetName
+  );
+  const sheetId = found?.properties?.sheetId;
+  if (typeof sheetId !== 'number') {
+    throw new Error(`Không tìm thấy tab "${creds.sheetName}" trong Google Sheet`);
+  }
+
+  sheetIdCache = { key, sheetId };
+  return sheetId;
+}
+
+/** Xoá các dòng dữ liệu (>= 2) trên Sheet theo thứ tự giảm dần để không lệch chỉ số. */
+export async function deleteSheetRows(rowNumbers1Based: number[]): Promise<void> {
+  const sortedDesc = Array.from(
+    new Set(rowNumbers1Based.filter((n) => Number.isInteger(n) && n >= 2))
+  ).sort((a, b) => b - a);
+  if (sortedDesc.length === 0) return;
+
+  await withSheetsRetry(false, async () => {
+    if (testTransportOverride) {
+      await testTransportOverride.deleteSheetRows?.(sortedDesc);
+      return;
+    }
+    await httpDeleteSheetRows(sortedDesc);
+  });
+}
+
+async function httpDeleteSheetRows(sortedDesc: number[]): Promise<void> {
+  const creds = resolveServiceAccountCredentials();
+  if (!creds) {
+    throw new Error('Chưa cấu hình Google Service Account & GSHEET_SYNC_SPREADSHEET_ID');
+  }
+
+  const token = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
+  const sheetId = await resolveSheetId(creds, token);
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    creds.spreadsheetId
+  )}:batchUpdate`;
+
+  await axios.post(
+    url,
+    {
+      requests: sortedDesc.map((rowNum) => ({
+        deleteDimension: {
+          range: {
+            sheetId,
+            dimension: 'ROWS',
+            startIndex: rowNum - 1,
+            endIndex: rowNum,
+          },
+        },
+      })),
+    },
     {
       headers: { Authorization: `Bearer ${token}` },
       timeout: 25000,

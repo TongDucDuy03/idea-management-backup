@@ -15,7 +15,7 @@ process.env.GSHEET_SYNC_RETRY_BASE_MS = '1';
 require('nodemailer').createTransport = () => ({ sendMail: async () => {} });
 
 let mongo, server, base, uploadDir, User, Session, Idea, IdeaHistory, RateBucket;
-let setGoogleSheetsTransportForTesting, waitForPushQueueIdle;
+let setGoogleSheetsTransportForTesting, deleteSheetRows, waitForPushQueueIdle;
 const password = 'Strong-test-password!';
 
 before(async () => {
@@ -28,7 +28,7 @@ before(async () => {
   Idea = require('../dist/models/Idea').default;
   IdeaHistory = require('../dist/models/IdeaHistory').default;
   RateBucket = require('../dist/models/RateBucket').default;
-  ({ setGoogleSheetsTransportForTesting } = require('../dist/services/googleSheetsClient'));
+  ({ setGoogleSheetsTransportForTesting, deleteSheetRows } = require('../dist/services/googleSheetsClient'));
   ({ waitForPushQueueIdle } = require('../dist/services/sheetSyncService'));
 
   await Promise.all([
@@ -311,8 +311,9 @@ function fakeSheet(rows, headerFormulas = []) {
     headerFormulas,
     appends: [],
     updates: [],
-    calls: { read: 0, batchUpdate: 0, append: 0 },
-    failures: { read: [], batchUpdate: [], append: [] },
+    deletedRows: [],
+    calls: { read: 0, batchUpdate: 0, append: 0, delete: 0 },
+    failures: { read: [], batchUpdate: [], append: [], delete: [] },
     failNext(op, ...errors) { sheet.failures[op].push(...errors); },
   };
   const maybeFail = (op) => {
@@ -342,6 +343,15 @@ function fakeSheet(rows, headerFormulas = []) {
       maybeFail('append');
       sheet.appends.push(...newRows);
       sheet.rows.push(...newRows.map((r) => [...r]));
+    },
+    deleteSheetRows: async (rowNums) => {
+      maybeFail('delete');
+      sheet.deletedRows.push(...rowNums);
+      for (const rn of rowNums) {
+        if (rn >= 2 && rn <= sheet.rows.length) {
+          sheet.rows.splice(rn - 1, 1);
+        }
+      }
     },
   });
   return sheet;
@@ -554,7 +564,7 @@ test('rate limit: push-all writes every new row in one append call and every exi
   const { result } = await res.json();
   assert.equal(result.updatedRows, 40);
   assert.equal(result.appendedRows, 80);
-  assert.deepEqual(sheet.calls, { read: 1, batchUpdate: 1, append: 1 });
+  assert.deepEqual(sheet.calls, { read: 1, batchUpdate: 1, append: 1, delete: 0 });
   assert.equal(sheet.appends.length, 80);
   assert.equal(sheet.rows.length, 121);
 });
@@ -571,7 +581,7 @@ test('rate limit: a large Excel import reads the sheet once and writes in batche
   const admin = await login('admin');
   await importNotes(admin, notes);
   await waitForPushQueueIdle();
-  assert.deepEqual(sheet.calls, { read: 1, batchUpdate: 1, append: 1 });
+  assert.deepEqual(sheet.calls, { read: 1, batchUpdate: 1, append: 1, delete: 0 });
   assert.equal(sheet.rows[1][1], 'mới 0');
   assert.equal(sheet.appends.length, 35);
 });
@@ -585,7 +595,7 @@ test('rate limit: HTTP 429 from Google is retried with backoff until it succeeds
   const res = await request(`/api/ideas/${idea._id}`, adminHeaders(admin, { method: 'PUT', body: { note: 'mới' } }));
   assert.equal(res.status, 200);
   await waitForPushQueueIdle();
-  assert.deepEqual(sheet.calls, { read: 2, batchUpdate: 3, append: 0 });
+  assert.deepEqual(sheet.calls, { read: 2, batchUpdate: 3, append: 0, delete: 0 });
   assert.equal(sheet.rows[1][1], 'mới');
   assert.equal((await Idea.findById(idea._id).lean()).sheetPushPendingAt, undefined);
   const status = await (await request('/api/sync/status', { cookie: admin.cookie })).json();
@@ -674,33 +684,73 @@ test('conflict: a successful push clears the pending flag, and the flag never le
   assert.equal(Object.hasOwn(rows[0], 'sheetPushPendingAt'), false);
 });
 
-test('delete: deleting an idea on the web marks its sheet row and touches nothing else', async () => {
+test('delete: deleting an idea on the web deletes its row on the sheet even without sync status column', async () => {
   const idea = await makeIdea('DEL-1');
   const sheet = fakeSheet([
-    ['Mã ý tưởng', 'Họ và tên', 'Trạng thái đồng bộ'],
-    ['DEL-0', 'Khác', ''],
-    ['DEL-1', 'Nguyễn Văn A', '✓ Web 08:00 01/12'],
+    ['Mã ý tưởng', 'Họ và tên'],
+    ['DEL-0', 'Khác'],
+    ['DEL-1', 'Nguyễn Văn A'],
+    ['DEL-2', 'Trần Thị B'],
   ]);
   const admin = await login('admin');
   const res = await request(`/api/ideas/${idea._id}`, adminHeaders(admin, { method: 'DELETE' }));
   assert.equal(res.status, 200);
   await waitForPushQueueIdle();
-  assert.equal(sheet.updates.length, 1);
-  assert.equal(sheet.updates[0].range, "'Trang tính1'!C3");
-  assert.match(sheet.rows[2][2], /^✗ Đã xoá trên Web/);
-  assert.deepEqual(sheet.rows[1], ['DEL-0', 'Khác', '']);
-  assert.equal(sheet.rows[2][1], 'Nguyễn Văn A');
-  assert.equal(sheet.appends.length, 0);
+  assert.equal(sheet.calls.delete, 1);
+  assert.deepEqual(sheet.deletedRows, [3]);
+  assert.deepEqual(sheet.rows, [
+    ['Mã ý tưởng', 'Họ và tên'],
+    ['DEL-0', 'Khác'],
+    ['DEL-2', 'Trần Thị B'],
+  ]);
+  assert.equal(sheet.calls.batchUpdate + sheet.calls.append, 0);
 });
 
-test('delete: a sheet without a sync status column is left untouched', async () => {
-  const idea = await makeIdea('DEL-2');
-  const sheet = fakeSheet([['Mã ý tưởng', 'Họ và tên'], ['DEL-2', 'Nguyễn Văn A']]);
+test('delete: deleting multiple ideas and batch row deletion preserve row 1 and remaining rows without index shift', async () => {
+  const a = await makeIdea('DEL-A');
+  const b = await makeIdea('DEL-B');
+  const sheet = fakeSheet([
+    ['Mã ý tưởng', 'Họ và tên', 'Trạng thái đồng bộ'],
+    ['DEL-A', 'Người A', ''],
+    ['KEEP-1', 'Người Giữ', ''],
+    ['DEL-B', 'Người B', ''],
+  ]);
+  const admin = await login('admin');
+  const [resA, resB] = await Promise.all([
+    request(`/api/ideas/${a._id}`, adminHeaders(admin, { method: 'DELETE' })),
+    request(`/api/ideas/${b._id}`, adminHeaders(admin, { method: 'DELETE' })),
+  ]);
+  assert.equal(resA.status, 200);
+  assert.equal(resB.status, 200);
+  await waitForPushQueueIdle();
+  assert.deepEqual(sheet.rows, [
+    ['Mã ý tưởng', 'Họ và tên', 'Trạng thái đồng bộ'],
+    ['KEEP-1', 'Người Giữ', ''],
+  ]);
+
+  // Direct batch deletion: deduplicates, ignores row <= 1, deletes in descending order
+  const batchSheet = fakeSheet([
+    ['Mã ý tưởng', 'Họ và tên'],
+    ['ROW-2', 'A'],
+    ['ROW-3', 'B'],
+    ['ROW-4', 'C'],
+  ]);
+  await deleteSheetRows([0, 1, 2, 4, 2]);
+  assert.deepEqual(batchSheet.deletedRows, [4, 2]);
+  assert.deepEqual(batchSheet.rows, [
+    ['Mã ý tưởng', 'Họ và tên'],
+    ['ROW-3', 'B'],
+  ]);
+});
+
+test('delete: deleting an idea absent from the sheet makes no write or delete calls', async () => {
+  const idea = await makeIdea('DEL-MISSING');
+  const sheet = fakeSheet([['Mã ý tưởng', 'Họ và tên'], ['OTHER-1', 'Nguyễn Văn A']]);
   const admin = await login('admin');
   const res = await request(`/api/ideas/${idea._id}`, adminHeaders(admin, { method: 'DELETE' }));
   assert.equal(res.status, 200);
   await waitForPushQueueIdle();
-  assert.equal(sheet.calls.batchUpdate + sheet.calls.append, 0);
+  assert.equal(sheet.calls.batchUpdate + sheet.calls.append + sheet.calls.delete, 0);
   const status = await (await request('/api/sync/status', { cookie: admin.cookie })).json();
   assert.equal(status.runtime.lastPushError, undefined);
 });
