@@ -232,54 +232,51 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
     if (topDeptByBenefit.length > 0 || topDeptByReward.length > 0 || topUsersByReward.length > 0) {
       blocks.push(`
         <div style="font-family: Arial, sans-serif; color: #0f172a; padding: 8px 0;">
-          ${
-            topDeptByBenefit.length > 0
-              ? `<div style="margin-bottom: 14px;">
+          ${topDeptByBenefit.length > 0
+          ? `<div style="margin-bottom: 14px;">
                   <h2 style="font-size: 15px; font-weight: bold; color: #1d4ed8; margin: 0 0 6px;">3. ĐƠN VỊ DẪN ĐẦU GIÁ TRỊ LÀM LỢI</h2>
                   <div style="font-size: 12px;">
                     ${topDeptByBenefit
-                      .map(
-                        ([dept, stats], idx) =>
-                          `<p style="margin: 3px 0;">${idx + 1}. ${escapeHtml(dept)}: <strong>${stats.benefitValue.toLocaleString('vi-VN')} VNĐ</strong></p>`
-                      )
-                      .join('')}
+            .map(
+              ([dept, stats], idx) =>
+                `<p style="margin: 3px 0;">${idx + 1}. ${escapeHtml(dept)}: <strong>${stats.benefitValue.toLocaleString('vi-VN')} VNĐ</strong></p>`
+            )
+            .join('')}
                   </div>
                 </div>`
-              : ''
-          }
-          ${
-            topDeptByReward.length > 0
-              ? `<div style="margin-bottom: 14px;">
+          : ''
+        }
+          ${topDeptByReward.length > 0
+          ? `<div style="margin-bottom: 14px;">
                   <h2 style="font-size: 15px; font-weight: bold; color: #1d4ed8; margin: 0 0 6px;">4. ĐƠN VỊ DẪN ĐẦU KHEN THƯỞNG</h2>
                   <div style="font-size: 12px;">
                     ${topDeptByReward
-                      .map(
-                        ([dept, stats], idx) =>
-                          `<p style="margin: 3px 0;">${idx + 1}. ${escapeHtml(dept)}: <strong>${stats.rewardAmount.toLocaleString('vi-VN')} VNĐ</strong></p>`
-                      )
-                      .join('')}
+            .map(
+              ([dept, stats], idx) =>
+                `<p style="margin: 3px 0;">${idx + 1}. ${escapeHtml(dept)}: <strong>${stats.rewardAmount.toLocaleString('vi-VN')} VNĐ</strong></p>`
+            )
+            .join('')}
                   </div>
                 </div>`
-              : ''
-          }
-          ${
-            topUsersByReward.length > 0
-              ? `<div>
+          : ''
+        }
+          ${topUsersByReward.length > 0
+          ? `<div>
                   <h2 style="font-size: 15px; font-weight: bold; color: #1d4ed8; margin: 0 0 6px;">5. CÁ NHÂN TIÊU BIỂU</h2>
                   <div style="font-size: 12px;">
                     ${topUsersByReward
-                      .map(
-                        (user, idx) => `
+            .map(
+              (user, idx) => `
                       <div style="margin-bottom: 6px; padding: 6px 10px; background-color: #f1f5f9; border-radius: 4px;">
                         <p style="margin: 0; font-weight: bold;">${idx + 1}. ${escapeHtml(user.name)} (${escapeHtml(user.department)})</p>
                         <p style="margin: 2px 0; font-size: 11px;">Số ý tưởng: ${user.ideaCount} | Làm lợi: ${user.totalBenefit.toLocaleString('vi-VN')} VNĐ | Thưởng: ${user.totalReward.toLocaleString('vi-VN')} VNĐ</p>
                       </div>`
-                      )
-                      .join('')}
+            )
+            .join('')}
                   </div>
                 </div>`
-              : ''
-          }
+          : ''
+        }
         </div>
       `);
     }

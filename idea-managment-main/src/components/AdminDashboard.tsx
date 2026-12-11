@@ -64,6 +64,7 @@ import {
   KeyboardArrowDown as KeyboardArrowDownIcon,
   KeyboardArrowUp as KeyboardArrowUpIcon,
   EmojiEvents as EmojiEventsIcon,
+  Sync as SyncIcon,
 } from '@mui/icons-material';
 import {
   Idea,
@@ -81,6 +82,7 @@ import ImageLightbox from './ImageLightbox';
 import RewardStatusDialog from './RewardStatusDialog';
 import ImportDialog from './ImportDialog';
 import RaceConfigDialog from './RaceConfigDialog';
+import SheetSyncDialog from './SheetSyncDialog';
 import api, { clearSession } from '../api/config';
 import {
   parseCleanIdeaPreview,
@@ -938,6 +940,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
   const [detailHistoryTotal, setDetailHistoryTotal] = useState<number | null>(null);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [isRaceConfigOpen, setIsRaceConfigOpen] = useState(false);
+  const [isSheetSyncOpen, setIsSheetSyncOpen] = useState(false);
 
   const [tableViewPreset, setTableViewPreset] = useState<TableViewPreset>(() => {
     if (isViewOnly) return 'overview';
@@ -3430,6 +3433,20 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                   Cấu hình Đường đua
                 </Button>
                 <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={
+                    <SyncIcon
+                      aria-hidden="true"
+                      sx={{ fontSize: '16px !important', color: '#0F766E' }}
+                    />
+                  }
+                  onClick={() => setIsSheetSyncOpen(true)}
+                  sx={secondaryToolbarBtnSx}
+                >
+                  Đồng bộ Sheet
+                </Button>
+                <Button
                   variant="contained"
                   color="primary"
                   size="small"
@@ -5685,7 +5702,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                   </AccordionSummary>
                   <AccordionDetails>
                     <Grid container spacing={2}>
-                      {(!isViewOnly || selectedIdeaForDetail.status === IdeaStatus.DONE) && (
+                      {/* Tiền làm lợi & tiền thưởng chỉ admin xem (API công khai không trả về) */}
+                      {!isViewOnly && (
                         <>
                           <Grid item xs={6}>
                             <Typography variant="caption" sx={{ color: '#64748B' }}>
@@ -5774,6 +5792,54 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                                   (selectedIdeaForDetail as any).rewardApprovalDate
                                 ).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
                                 : '—'}
+                            </Typography>
+                          </Grid>
+                          <Grid item xs={12} sm={6}>
+                            <Typography variant="caption" sx={{ color: '#64748B' }}>
+                              Ngày ký duyệt
+                            </Typography>
+                            <Typography
+                              variant="body2"
+                              sx={{
+                                fontWeight: 500,
+                                color: '#0F172A',
+                                fontVariantNumeric: 'tabular-nums',
+                                mt: 0.25,
+                              }}
+                            >
+                              {(selectedIdeaForDetail as any).signedDate
+                                ? new Date((selectedIdeaForDetail as any).signedDate).toLocaleDateString('vi-VN')
+                                : '—'}
+                            </Typography>
+                          </Grid>
+                          <Grid item xs={12} sm={6}>
+                            <Typography variant="caption" sx={{ color: '#64748B' }}>
+                              Truyền thông Facebook
+                            </Typography>
+                            <Typography
+                              variant="body2"
+                              sx={{
+                                fontWeight: 500,
+                                color: (selectedIdeaForDetail as any).fbPosted ? '#047857' : '#64748B',
+                                mt: 0.25,
+                              }}
+                            >
+                              {(selectedIdeaForDetail as any).fbPosted ? 'Đã đăng Facebook' : 'Chưa đăng'}
+                              {(selectedIdeaForDetail as any).fbPostedDate
+                                ? ` (${new Date((selectedIdeaForDetail as any).fbPostedDate).toLocaleDateString('vi-VN')})`
+                                : ''}
+                              {typeof (selectedIdeaForDetail as any).fbPostUrl === 'string' &&
+                              /^https?:\/\//i.test((selectedIdeaForDetail as any).fbPostUrl) && (
+                                <Box
+                                  component="a"
+                                  href={(selectedIdeaForDetail as any).fbPostUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  sx={{ ml: 1, color: '#1D4ED8', fontWeight: 600 }}
+                                >
+                                  Xem bài
+                                </Box>
+                              )}
                             </Typography>
                           </Grid>
                           {(selectedIdeaForDetail as any).calculationDescription && (
@@ -5985,6 +6051,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
       <RaceConfigDialog
         open={isRaceConfigOpen}
         onClose={() => setIsRaceConfigOpen(false)}
+      />
+      <SheetSyncDialog
+        open={isSheetSyncOpen}
+        onClose={() => setIsSheetSyncOpen(false)}
+        onSynced={() => fetchIdeas()}
       />
     </Box>
   );

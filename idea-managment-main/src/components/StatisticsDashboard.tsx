@@ -1016,20 +1016,22 @@ const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({ isViewOnly = 
               deltaText: `${stats.implSuccessRate.change >= 0 ? '+' : ''}${stats.implSuccessRate.change.toFixed(1)}%`,
               positive: stats.implSuccessRate.change >= 0,
             },
-            {
-              label: 'Giá trị làm lợi',
-              current: `${(stats.benefitValue.current / 1000000).toFixed(1)}M đ`,
-              prev: `${(stats.benefitValue.previous / 1000000).toFixed(1)}M đ`,
-              deltaText: `${stats.benefitValue.change >= 0 ? '+' : ''}${(stats.benefitValue.change / 1000000).toFixed(1)}M`,
-              positive: stats.benefitValue.change >= 0,
-            },
-            {
-              label: 'Kinh phí khen thưởng',
-              current: `${(stats.rewardAmount.current / 1000000).toFixed(1)}M đ`,
-              prev: `${(stats.rewardAmount.previous / 1000000).toFixed(1)}M đ`,
-              deltaText: `${stats.rewardAmount.change >= 0 ? '+' : ''}${(stats.rewardAmount.change / 1000000).toFixed(1)}M`,
-              positive: stats.rewardAmount.change >= 0,
-            },
+            ...(isViewOnly ? [] : [
+              {
+                label: 'Giá trị làm lợi',
+                current: `${(stats.benefitValue.current / 1000000).toFixed(1)}M đ`,
+                prev: `${(stats.benefitValue.previous / 1000000).toFixed(1)}M đ`,
+                deltaText: `${stats.benefitValue.change >= 0 ? '+' : ''}${(stats.benefitValue.change / 1000000).toFixed(1)}M`,
+                positive: stats.benefitValue.change >= 0,
+              },
+              {
+                label: 'Kinh phí khen thưởng',
+                current: `${(stats.rewardAmount.current / 1000000).toFixed(1)}M đ`,
+                prev: `${(stats.rewardAmount.previous / 1000000).toFixed(1)}M đ`,
+                deltaText: `${stats.rewardAmount.change >= 0 ? '+' : ''}${(stats.rewardAmount.change / 1000000).toFixed(1)}M`,
+                positive: stats.rewardAmount.change >= 0,
+              },
+            ]),
           ];
 
           return (
@@ -1054,7 +1056,7 @@ const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({ isViewOnly = 
                   gridTemplateColumns: {
                     xs: '1fr',
                     sm: 'repeat(2, 1fr)',
-                    lg: 'repeat(5, 1fr)',
+                    lg: isViewOnly ? 'repeat(3, 1fr)' : 'repeat(5, 1fr)',
                   },
                   gap: 1.5,
                 }}
@@ -1163,47 +1165,49 @@ const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({ isViewOnly = 
               </Card>
             </Grid>
 
-            <Grid item xs={12} sm={6} lg={3} sx={{ display: 'flex' }}>
-              <Card
-                elevation={0}
-                onClick={() => handleNavigateToAdmin(buildDateFilterQuery())}
-                sx={{
-                  ...cardSurfaceSx,
-                  p: 2.25,
-                  width: '100%',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                  '&:hover': { borderColor: '#6EE7B7', bgcolor: '#F8FAFC' },
-                }}
-              >
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1, mb: 1 }}>
-                  <Typography variant="body2" sx={{ fontWeight: 500, color: '#475569' }}>
-                    Tổng giá trị làm lợi ước tính
-                  </Typography>
-                  <ArrowOutwardIcon sx={{ fontSize: 16, color: '#94A3B8', flexShrink: 0 }} />
-                </Box>
-                <Box>
-                  <Typography
-                    sx={{
-                      fontSize: 'clamp(1.25rem, 2vw, 1.625rem)',
-                      fontWeight: 700,
-                      color: '#047857',
-                      lineHeight: 1.25,
-                      whiteSpace: 'nowrap',
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
-                    {totalBenefitValue.toLocaleString('vi-VN')}&nbsp;đ
-                  </Typography>
-                  <Typography variant="caption" sx={{ color: '#64748B', mt: 0.5, display: 'block' }}>
-                    Hiệu quả tiết kiệm &amp; cải tiến tích lũy
-                  </Typography>
-                </Box>
-              </Card>
-            </Grid>
+            {!isViewOnly && (
+              <Grid item xs={12} sm={6} lg={3} sx={{ display: 'flex' }}>
+                <Card
+                  elevation={0}
+                  onClick={() => handleNavigateToAdmin(buildDateFilterQuery())}
+                  sx={{
+                    ...cardSurfaceSx,
+                    p: 2.25,
+                    width: '100%',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                    '&:hover': { borderColor: '#6EE7B7', bgcolor: '#F8FAFC' },
+                  }}
+                >
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1, mb: 1 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 500, color: '#475569' }}>
+                      Tổng giá trị làm lợi ước tính
+                    </Typography>
+                    <ArrowOutwardIcon sx={{ fontSize: 16, color: '#94A3B8', flexShrink: 0 }} />
+                  </Box>
+                  <Box>
+                    <Typography
+                      sx={{
+                        fontSize: 'clamp(1.25rem, 2vw, 1.625rem)',
+                        fontWeight: 700,
+                        color: '#047857',
+                        lineHeight: 1.25,
+                        whiteSpace: 'nowrap',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {totalBenefitValue.toLocaleString('vi-VN')}&nbsp;đ
+                    </Typography>
+                    <Typography variant="caption" sx={{ color: '#64748B', mt: 0.5, display: 'block' }}>
+                      Hiệu quả tiết kiệm &amp; cải tiến tích lũy
+                    </Typography>
+                  </Box>
+                </Card>
+              </Grid>
+            )}
 
             <Grid item xs={12} sm={6} lg={3} sx={{ display: 'flex' }}>
               <Card

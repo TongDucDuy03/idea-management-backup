@@ -22,6 +22,7 @@ import {
 } from '../services/ideaHistoryService';
 import { buildRaceDataPayload, fetchRaceDataFromGoogleSheet } from '../services/raceDataService';
 import { getRaceConfig } from '../services/raceConfigService';
+import { enqueueIdeaDeletionOnSheet, enqueueIdeaPushToSheet } from '../services/sheetSyncService';
 
 /**
  * Các trường client được phép ghi khi cập nhật ý tưởng.
@@ -55,6 +56,10 @@ const UPDATABLE_IDEA_FIELDS = [
   'netReserveStatus',
   'reasonNote',
   'laborType',
+  'signedDate',
+  'fbPosted',
+  'fbPostedDate',
+  'fbPostUrl',
   'isPaid',
 ] as const;
 
@@ -79,6 +84,18 @@ function normalizeLaborType(raw: unknown): '' | 'Lao động trực tiếp' | 'L
   if (s === 'trực tiếp' || s === 'lao động trực tiếp') return 'Lao động trực tiếp';
   if (s === 'gián tiếp' || s === 'lao động gián tiếp') return 'Lao động gián tiếp';
   return '';
+}
+
+function normalizeOptionalUrl(raw: unknown): string | null {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return s;
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function escapeRegExp(value: string): string {
@@ -215,8 +232,35 @@ export const createIdea = async (req: AuthRequest, res: Response) => {
       }
     }
 
+    let adminExtras: Record<string, any> = {};
+    if (req.user) {
+      adminExtras = pickUpdatableFields(req.body);
+      if (req.body?.laborType !== undefined) {
+        adminExtras.laborType = normalizeLaborType(req.body.laborType);
+      }
+      if (Object.prototype.hasOwnProperty.call(adminExtras, 'signedDate')) {
+        adminExtras.signedDate = adminExtras.signedDate ? new Date(adminExtras.signedDate) : undefined;
+      }
+      if (Object.prototype.hasOwnProperty.call(adminExtras, 'fbPosted')) {
+        adminExtras.fbPosted = Boolean(adminExtras.fbPosted);
+      }
+      if (Object.prototype.hasOwnProperty.call(adminExtras, 'fbPostedDate')) {
+        adminExtras.fbPostedDate = adminExtras.fbPostedDate ? new Date(adminExtras.fbPostedDate) : undefined;
+      }
+      if (adminExtras.fbPosted === true && !adminExtras.fbPostedDate) {
+        adminExtras.fbPostedDate = new Date();
+      }
+      if (Object.prototype.hasOwnProperty.call(adminExtras, 'fbPostUrl')) {
+        const cleanUrl = normalizeOptionalUrl(adminExtras.fbPostUrl);
+        if (cleanUrl === null) {
+          return res.status(400).json({ message: 'Link bài Facebook không hợp lệ (chỉ chấp nhận http/https)' });
+        }
+        adminExtras.fbPostUrl = cleanUrl || undefined;
+      }
+    }
+
     const newIdea = new Idea({
-      ...(req.user ? { ...pickUpdatableFields(req.body), ...(req.body?.laborType !== undefined ? { laborType: normalizeLaborType(req.body.laborType) } : {}) } : {}),
+      ...adminExtras,
       fullName,
       department,
       idea,
@@ -258,10 +302,11 @@ export const createIdea = async (req: AuthRequest, res: Response) => {
       summary: req.user ? 'Quản trị viên tạo ý tưởng mới' : 'Nộp ý tưởng mới (công khai)',
     });
 
-    // Fire-and-forget email (do not block response)
+    // Fire-and-forget email & Google Sheet push (do not block response)
     sendIdeaSubmittedEmail(savedIdea as IIdea).catch((err) => {
       console.error('Failed to send idea notification email:', err);
     });
+    await enqueueIdeaPushToSheet(savedIdea);
 
     // Transform response với image URLs
     const assetBaseUrl = configuredAssetBaseUrl();
@@ -468,8 +513,9 @@ export const getAllIdeas = async (req: Request, res: Response) => {
 export const getPublicIdeas = async (_req: Request, res: Response) => {
   try {
     const ideas = await Idea.find({})
-      // DataGrid & public Statistics need progress/benefit summary fields; internal notes, payment flags, and private media remain excluded.
-      .select('ideaCode fullName department idea status implementationStatus implementationDepartment benefitValue rewardAmount rewardStatuses rewardApprovalDate submissionDate expectedCompletionDate')
+      // Public view shows progress only. Money (benefitValue, rewardAmount), internal notes,
+      // payment flags and private media are admin-only.
+      .select('ideaCode fullName department idea status implementationStatus implementationDepartment rewardStatuses rewardApprovalDate submissionDate expectedCompletionDate')
       .sort({ submissionDate: -1 }).limit(1000).lean();
     res.setHeader('Cache-Control', 'no-store');
     return res.json(ideas);
@@ -575,6 +621,7 @@ export const updatePaymentStatus = async (req: AuthRequest, res: Response) => {
           },
         ],
       });
+      await enqueueIdeaPushToSheet(updatedIdea);
     }
 
     res.json(updatedIdea);
@@ -613,6 +660,25 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
     const updateData: any = pickUpdatableFields(req.body || {});
     if (Object.prototype.hasOwnProperty.call(updateData, 'laborType')) {
       updateData.laborType = normalizeLaborType(updateData.laborType);
+    }
+    if (Object.prototype.hasOwnProperty.call(updateData, 'signedDate')) {
+      updateData.signedDate = updateData.signedDate ? new Date(updateData.signedDate) : null;
+    }
+    if (Object.prototype.hasOwnProperty.call(updateData, 'fbPosted')) {
+      updateData.fbPosted = Boolean(updateData.fbPosted);
+    }
+    if (Object.prototype.hasOwnProperty.call(updateData, 'fbPostedDate')) {
+      updateData.fbPostedDate = updateData.fbPostedDate ? new Date(updateData.fbPostedDate) : null;
+    }
+    if (updateData.fbPosted === true && !updateData.fbPostedDate && !existing.fbPostedDate) {
+      updateData.fbPostedDate = new Date();
+    }
+    if (Object.prototype.hasOwnProperty.call(updateData, 'fbPostUrl')) {
+      const cleanUrl = normalizeOptionalUrl(updateData.fbPostUrl);
+      if (cleanUrl === null) {
+        return res.status(400).json({ message: 'Link bài Facebook không hợp lệ (chỉ chấp nhận http/https)' });
+      }
+      updateData.fbPostUrl = cleanUrl;
     }
 
     // Convert rewardApprovalDate to Date if it's a string
@@ -747,6 +813,7 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
         actor,
         changes,
       });
+      await enqueueIdeaPushToSheet(idea);
     }
 
     // Transform response với image URLs
@@ -795,6 +862,7 @@ export const deleteIdea = async (req: AuthRequest, res: Response) => {
 
     const snapshot = sanitizeIdeaSnapshot(idea);
     await Idea.findByIdAndDelete(req.params.id);
+    enqueueIdeaDeletionOnSheet(idea.ideaCode);
 
     await recordIdeaHistory({
       ideaId: idea._id,

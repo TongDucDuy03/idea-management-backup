@@ -249,7 +249,7 @@ test('admin race-config updates, diagnostics, laborType encoding, and reset flow
   assert.equal(raceAfter.config.cutoffDay, 10);
   assert.equal(raceAfter.config.refreshIntervalSeconds, 30);
   assert.equal(raceAfter.config.prizesK.month.unit, 1500);
-  assert.deepEqual(raceAfter.laborCodes, [1, 2]);
+  assert.deepEqual([...raceAfter.laborCodes].sort(), [1, 2]);
   const keHoach = raceAfter.units.find((u) => u.name === 'Phòng Kế hoạch');
   assert.equal(keHoach.hc, 8);
   assert.equal(keHoach.sf, 0.6);

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { buildIdeaSubmitPayload } from '../utils/ideaSubmitPayload';
 import {
   Dialog,
   DialogTitle,
@@ -19,6 +20,9 @@ import {
   Chip,
   Grid,
   IconButton,
+  Divider,
+  FormControlLabel,
+  Switch,
 } from '@mui/material';
 import { Close as CloseIcon, CloudUploadOutlined } from '@mui/icons-material';
 import {
@@ -108,6 +112,10 @@ const EMPTY_DIALOG_STATE: Partial<Idea> = {
   netReserveStatus: '',
   reasonNote: '',
   laborType: '',
+  signedDate: undefined,
+  fbPosted: false,
+  fbPostedDate: undefined,
+  fbPostUrl: '',
 };
 
 const IdeaDialog: React.FC<IdeaDialogProps> = ({
@@ -213,6 +221,10 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
         netReserveStatus: anyIdea.netReserveStatus || '',
         reasonNote: anyIdea.reasonNote || '',
         laborType: anyIdea.laborType || '',
+        signedDate: anyIdea.signedDate ? new Date(anyIdea.signedDate) : undefined,
+        fbPosted: Boolean(anyIdea.fbPosted),
+        fbPostedDate: anyIdea.fbPostedDate ? new Date(anyIdea.fbPostedDate) : undefined,
+        fbPostUrl: anyIdea.fbPostUrl || '',
       });
     } else {
       setFormData(EMPTY_DIALOG_STATE);
@@ -308,41 +320,7 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const submitData: any = { ...formData };
-
-      if (submitData.rewardApprovalDate) {
-        if (submitData.rewardApprovalDate instanceof Date) {
-          submitData.rewardApprovalDate = submitData.rewardApprovalDate.toISOString();
-        } else if (typeof submitData.rewardApprovalDate === 'string') {
-          submitData.rewardApprovalDate = new Date(submitData.rewardApprovalDate).toISOString();
-        }
-      } else {
-        submitData.rewardApprovalDate = null;
-      }
-
-      if (submitData.expectedCompletionDate) {
-        if (submitData.expectedCompletionDate instanceof Date) {
-          submitData.expectedCompletionDate = submitData.expectedCompletionDate.toISOString();
-        } else if (typeof submitData.expectedCompletionDate === 'string') {
-          submitData.expectedCompletionDate = new Date(submitData.expectedCompletionDate).toISOString();
-        }
-      } else {
-        submitData.expectedCompletionDate = null;
-      }
-
-      const isBase64 = (val: any) => typeof val === 'string' && val.startsWith('data:image');
-
-      if (submitData.beforeImage === '' || submitData.beforeImage === null) {
-        submitData.beforeImage = null;
-      } else if (!isBase64(submitData.beforeImage)) {
-        delete submitData.beforeImage;
-      }
-
-      if (submitData.afterImage === '' || submitData.afterImage === null) {
-        submitData.afterImage = null;
-      } else if (!isBase64(submitData.afterImage)) {
-        delete submitData.afterImage;
-      }
+      const submitData = buildIdeaSubmitPayload(formData);
 
       await onSave(submitData);
       onClose();
@@ -1016,6 +994,36 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                     </Select>
                   </FormControl>
                 </Grid>
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    name="signedDate"
+                    label="Ngày ký duyệt"
+                    type="date"
+                    size="small"
+                    value={
+                      formData.signedDate
+                        ? (() => {
+                            const raw = formData.signedDate;
+                            const date = raw instanceof Date ? new Date(raw) : new Date(String(raw));
+                            if (Number.isNaN(date.getTime())) return '';
+                            const year = date.getFullYear();
+                            const month = String(date.getMonth() + 1).padStart(2, '0');
+                            const day = String(date.getDate()).padStart(2, '0');
+                            return `${year}-${month}-${day}`;
+                          })()
+                        : ''
+                    }
+                    onChange={e => {
+                      const value = e.target.value;
+                      setFormData(prev => ({
+                        ...prev,
+                        signedDate: value ? new Date(`${value}T00:00:00`) : undefined,
+                      }));
+                    }}
+                    fullWidth
+                    InputLabelProps={{ shrink: true }}
+                  />
+                </Grid>
               </Grid>
             )}
 
@@ -1053,6 +1061,72 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                     fullWidth
                     multiline
                     rows={3}
+                  />
+                </Grid>
+                <Grid item xs={12}>
+                  <Divider sx={{ my: 0.5 }} />
+                  <Typography variant="subtitle2" fontWeight={700} color="#0F172A" sx={{ mt: 1.5, mb: 1 }}>
+                    Truyền thông Facebook
+                  </Typography>
+                </Grid>
+                <Grid item xs={12} sm={4} sx={{ display: 'flex', alignItems: 'center' }}>
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        checked={Boolean(formData.fbPosted)}
+                        onChange={e => {
+                          const checked = e.target.checked;
+                          setFormData(prev => ({
+                            ...prev,
+                            fbPosted: checked,
+                            fbPostedDate:
+                              checked && !prev.fbPostedDate ? new Date() : prev.fbPostedDate,
+                          }));
+                        }}
+                      />
+                    }
+                    label="Đã đăng Facebook"
+                  />
+                </Grid>
+                <Grid item xs={12} sm={4}>
+                  <TextField
+                    name="fbPostedDate"
+                    label="Ngày đăng Facebook"
+                    type="date"
+                    size="small"
+                    value={
+                      formData.fbPostedDate
+                        ? (() => {
+                            const raw = formData.fbPostedDate;
+                            const date = raw instanceof Date ? new Date(raw) : new Date(String(raw));
+                            if (Number.isNaN(date.getTime())) return '';
+                            const year = date.getFullYear();
+                            const month = String(date.getMonth() + 1).padStart(2, '0');
+                            const day = String(date.getDate()).padStart(2, '0');
+                            return `${year}-${month}-${day}`;
+                          })()
+                        : ''
+                    }
+                    onChange={e => {
+                      const value = e.target.value;
+                      setFormData(prev => ({
+                        ...prev,
+                        fbPostedDate: value ? new Date(`${value}T00:00:00`) : undefined,
+                      }));
+                    }}
+                    fullWidth
+                    InputLabelProps={{ shrink: true }}
+                  />
+                </Grid>
+                <Grid item xs={12} sm={4}>
+                  <TextField
+                    name="fbPostUrl"
+                    label="Link bài Facebook"
+                    size="small"
+                    placeholder="https://facebook.com/..."
+                    value={formData.fbPostUrl || ''}
+                    onChange={handleTextChange}
+                    fullWidth
                   />
                 </Grid>
               </Grid>

@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import ImportSession, { ImportRowStatus, IImportRow } from '../models/ImportSession';
 import Idea, { IdeaStatus, RewardStatus, RewardCalculationMethod } from '../models/Idea';
 import { AuthRequest } from '../middleware/auth';
+import { enqueueIdeasPushToSheet } from '../services/sheetSyncService';
 import {
   buildActorFromRequest,
   diffIdeaChanges,
@@ -67,7 +68,19 @@ const DEFAULT_COLUMN_MAPPING: Record<string, string> = {
   'Ghi chú lý do (Dừng/Hủy)': 'reasonNote',
   'Reason Note': 'reasonNote',
   'Phân loại lao động': 'laborType',
-  'Labor Type': 'laborType'
+  'Labor Type': 'laborType',
+  'Ngày ký duyệt': 'signedDate',
+  'Ngày ký': 'signedDate',
+  'Signed Date': 'signedDate',
+  'Đã đăng FB': 'fbPosted',
+  'Đã đăng Facebook': 'fbPosted',
+  'FB Posted': 'fbPosted',
+  'Ngày đăng FB': 'fbPostedDate',
+  'Ngày đăng Facebook': 'fbPostedDate',
+  'FB Posted Date': 'fbPostedDate',
+  'Link bài FB': 'fbPostUrl',
+  'Link Facebook': 'fbPostUrl',
+  'FB Post URL': 'fbPostUrl'
 };
 
 // Hàm parse date từ Excel (hỗ trợ cả string và serial number)
@@ -594,6 +607,113 @@ async function validateAndParseRow(
     }
   }
 
+  // Ngày ký duyệt & Ngày đăng Facebook
+  for (const [field, labels] of [
+    ['signedDate', ['Ngày ký duyệt', 'Ngày ký', 'Signed Date']],
+    ['fbPostedDate', ['Ngày đăng FB', 'Ngày đăng Facebook', 'FB Posted Date']],
+  ] as const) {
+    const mappedCol = columnMapping[field];
+    const hasMapped = Boolean(mappedCol && row[mappedCol] !== undefined);
+    const matchingHeader = labels.find((lbl) => row[lbl] !== undefined);
+    if (hasMapped || matchingHeader) {
+      const rawVal = (mappedCol ? row[mappedCol] : undefined) ?? (matchingHeader ? row[matchingHeader] : undefined);
+      const currentVal = (idea as any)[field] ?? null;
+      if (rawVal === null || rawVal === undefined || String(rawVal).trim() === '') {
+        if (currentVal !== null) {
+          payload[field] = null;
+          diff.current[field] = currentVal;
+          diff.new[field] = null;
+          if (status === ImportRowStatus.OK) status = ImportRowStatus.WARNING;
+        }
+      } else {
+        const parsed = parseExcelDate(rawVal);
+        if (!parsed) {
+          messages.push(`Định dạng ngày không hợp lệ cho ${labels[0]}: ${rawVal}`);
+          status = ImportRowStatus.ERROR;
+        } else {
+          const prevIso = currentVal ? new Date(currentVal).toISOString().slice(0, 10) : null;
+          const nextIso = parsed.toISOString().slice(0, 10);
+          if (prevIso !== nextIso) {
+            payload[field] = parsed;
+            diff.current[field] = currentVal;
+            diff.new[field] = parsed;
+            if (status === ImportRowStatus.OK) status = ImportRowStatus.WARNING;
+          }
+        }
+      }
+    }
+  }
+
+  // Đã đăng Facebook
+  const fbPostedCol = columnMapping['fbPosted'];
+  const fbPostedHeader = ['Đã đăng FB', 'Đã đăng Facebook', 'FB Posted'].find((lbl) => row[lbl] !== undefined);
+  if ((fbPostedCol && row[fbPostedCol] !== undefined) || fbPostedHeader) {
+    const rawFb = String(
+      (fbPostedCol ? row[fbPostedCol] : undefined) ?? (fbPostedHeader ? row[fbPostedHeader] : '')
+    ).trim().toLowerCase();
+    const currentFb = Boolean((idea as any).fbPosted);
+    if (rawFb === '') {
+      if (currentFb) {
+        payload.fbPosted = false;
+        diff.current.fbPosted = true;
+        diff.new.fbPosted = false;
+        if (status === ImportRowStatus.OK) status = ImportRowStatus.WARNING;
+      }
+    } else if (['có', 'đã đăng', 'true', '1', 'x', 'yes'].includes(rawFb)) {
+      if (!currentFb) {
+        payload.fbPosted = true;
+        diff.current.fbPosted = false;
+        diff.new.fbPosted = true;
+        if (status === ImportRowStatus.OK) status = ImportRowStatus.WARNING;
+      }
+    } else if (['chưa', 'không', 'false', '0', 'no'].includes(rawFb)) {
+      if (currentFb) {
+        payload.fbPosted = false;
+        diff.current.fbPosted = true;
+        diff.new.fbPosted = false;
+        if (status === ImportRowStatus.OK) status = ImportRowStatus.WARNING;
+      }
+    } else {
+      messages.push(`Giá trị Đã đăng FB không hợp lệ: ${rawFb}`);
+      status = ImportRowStatus.ERROR;
+    }
+  }
+
+  // Link bài Facebook
+  const fbUrlCol = columnMapping['fbPostUrl'];
+  const fbUrlHeader = ['Link bài FB', 'Link Facebook', 'FB Post URL'].find((lbl) => row[lbl] !== undefined);
+  if ((fbUrlCol && row[fbUrlCol] !== undefined) || fbUrlHeader) {
+    const rawUrl = String(
+      (fbUrlCol ? row[fbUrlCol] : undefined) ?? (fbUrlHeader ? row[fbUrlHeader] : '')
+    ).trim();
+    const currentUrl = String((idea as any).fbPostUrl || '');
+    if (rawUrl === '') {
+      if (currentUrl !== '') {
+        payload.fbPostUrl = '';
+        diff.current.fbPostUrl = currentUrl;
+        diff.new.fbPostUrl = '';
+        if (status === ImportRowStatus.OK) status = ImportRowStatus.WARNING;
+      }
+    } else {
+      let validUrl = false;
+      try {
+        const u = new URL(rawUrl);
+        validUrl = u.protocol === 'http:' || u.protocol === 'https:';
+      } catch {
+        validUrl = false;
+      }
+      if (!validUrl) {
+        messages.push(`Link bài Facebook không hợp lệ (chỉ chấp nhận http/https): ${rawUrl}`);
+        status = ImportRowStatus.ERROR;
+      } else if (rawUrl !== currentUrl) {
+        payload.fbPostUrl = rawUrl;
+        diff.current.fbPostUrl = currentUrl;
+        diff.new.fbPostUrl = rawUrl;
+        if (status === ImportRowStatus.OK) status = ImportRowStatus.WARNING;
+      }
+    }
+  }
+
   // Never silently truncate malformed money (for example, "123abc" to 123).
   for (const field of ['benefitValue', 'rewardAmount']) {
     const column = columnMapping[field];
@@ -902,6 +1022,7 @@ export const commitImport = async (req: AuthRequest, res: Response) => {
     const errors: string[] = [];
     const actor = buildActorFromRequest(req, { username: 'admin', role: 'system' });
     const historyEntries: RecordIdeaHistoryInput[] = [];
+    const ideasToPush: Array<Record<string, any>> = [];
 
     // Update từng idea
     for (const row of rowsToImport) {
@@ -947,8 +1068,9 @@ export const commitImport = async (req: AuthRequest, res: Response) => {
           updateData.updatedBy = actor.username;
         }
 
-        await Idea.findByIdAndUpdate(idea._id, updateData, { runValidators: true });
+        const updatedIdea = await Idea.findByIdAndUpdate(idea._id, updateData, { new: true, runValidators: true });
         if (changes.length > 0) {
+          if (updatedIdea) ideasToPush.push(updatedIdea);
           historyEntries.push({
             ideaId: idea._id,
             ideaCode: idea.ideaCode,
@@ -971,6 +1093,8 @@ export const commitImport = async (req: AuthRequest, res: Response) => {
     }
 
     await recordIdeaHistoryBulk(historyEntries);
+    // Đẩy sang Sheet một lượt cho cả file import (đọc Sheet 1 lần, ghi gộp)
+    await enqueueIdeasPushToSheet(ideasToPush);
 
     res.json({
       success: true,

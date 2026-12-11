@@ -44,6 +44,7 @@ const SOURCE_META: Record<
   payment_toggle: { label: 'Thanh toán', bg: '#ECFDF5', fg: '#047857', border: '#A7F3D0' },
   excel_import: { label: 'Import Excel', bg: '#F1F5F9', fg: '#334155', border: '#CBD5E1' },
   odoo_sync: { label: 'Đồng bộ Odoo', bg: '#FFFBEB', fg: '#B45309', border: '#FDE68A' },
+  gsheet_sync: { label: 'Đồng bộ Google Sheet', bg: '#ECFDF5', fg: '#047857', border: '#A7F3D0' },
   a3_report: { label: 'Báo cáo A3', bg: '#EFF6FF', fg: '#1D4ED8', border: '#BFDBFE' },
   admin_delete: { label: 'Xóa', bg: '#FEF2F2', fg: '#B91C1C', border: '#FECACA' },
 };
@@ -52,6 +53,8 @@ const CURRENCY_FIELDS = new Set(['benefitValue', 'rewardAmount']);
 const DATE_FIELDS = new Set([
   'rewardApprovalDate',
   'expectedCompletionDate',
+  'signedDate',
+  'fbPostedDate',
   'implementationDate',
   'completionDate',
   'submissionDate',
@@ -74,6 +77,10 @@ function formatChangeValue(field: string, value: any): string {
 
   if (field === 'isPaid') {
     return value ? 'Đã thanh toán' : 'Chưa thanh toán';
+  }
+
+  if (field === 'fbPosted') {
+    return value ? 'Đã đăng Facebook' : 'Chưa đăng';
   }
 
   if (field === 'status') {

@@ -14,6 +14,7 @@ import a3ReportRoutes from './routes/a3ReportRoutes';
 import aiRoutes from './routes/aiRoutes';
 import importRoutes from './routes/importRoutes';
 import makeRoutes from './routes/makeRoutes';
+import sheetSyncRoutes from './routes/sheetSyncRoutes';
 
 const app = express();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -37,7 +38,7 @@ const corsOptions: cors.CorsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-API-KEY', 'X-CSRF-Token'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-API-KEY', 'X-CSRF-Token', 'X-SYNC-SECRET'],
   exposedHeaders: ['Content-Range', 'X-Content-Range'],
 };
 
@@ -71,6 +72,7 @@ app.use('/api/a3-reports', a3ReportRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/imports', importRoutes);
 app.use('/api/make', makeRoutes);
+app.use('/api/sync', sheetSyncRoutes);
 
 // 404 cho các đường dẫn API không tồn tại
 app.use('/api', (_req, res) => {

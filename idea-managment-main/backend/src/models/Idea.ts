@@ -62,6 +62,11 @@ export interface IIdea extends Document {
   netReserveStatus?: string; // Trạng thái duy trì/mở rộng
   reasonNote?: string; // Ghi chú lý do (Dừng/Hủy)
   laborType?: '' | 'Lao động trực tiếp' | 'Lao động gián tiếp'; // Phân loại lao động
+  signedDate?: Date; // Ngày ký duyệt
+  fbPosted?: boolean; // Đã đăng Facebook
+  fbPostedDate?: Date; // Ngày đăng Facebook
+  fbPostUrl?: string; // Link bài đăng Facebook
+  sheetPushPendingAt?: Date; // Thay đổi trên Web chưa lên được Google Sheet (chống ghi đè khi kéo về)
   updatedAt?: Date;
   updatedBy?: string;
 }
@@ -116,6 +121,11 @@ const IdeaSchema: Schema = new Schema({
     enum: ['', 'Lao động trực tiếp', 'Lao động gián tiếp'],
     required: false
   },
+  signedDate: { type: Date, required: false },
+  fbPosted: { type: Boolean, required: false },
+  fbPostedDate: { type: Date, required: false },
+  fbPostUrl: { type: String, required: false },
+  sheetPushPendingAt: { type: Date, required: false },
   updatedAt: { type: Date, required: false },
   updatedBy: { type: String, required: false },
 });

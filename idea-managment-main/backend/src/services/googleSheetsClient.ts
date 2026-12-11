@@ -1,0 +1,328 @@
+import axios from 'axios';
+import crypto from 'crypto';
+import fs from 'fs';
+
+export interface SheetCellUpdate {
+  range: string;
+  values: any[][];
+}
+
+export interface GoogleSheetsTransport {
+  isConfigured: () => boolean;
+  getSheetName: () => string;
+  getSpreadsheetId: () => string;
+  readSheetRows: () => Promise<string[][]>;
+  readHeaderFormulas?: () => Promise<string[]>;
+  batchUpdateCells: (updates: SheetCellUpdate[]) => Promise<void>;
+  appendSheetRows: (rows: any[][]) => Promise<void>;
+}
+
+interface TokenCache {
+  token: string;
+  expiresAtMs: number;
+  cacheKey: string;
+}
+
+let tokenCache: TokenCache | null = null;
+let cachedSaJson: { path: string; email: string; privateKey: string } | null = null;
+let testTransportOverride: GoogleSheetsTransport | null = null;
+
+export function setGoogleSheetsTransportForTesting(
+  transport: GoogleSheetsTransport | null
+): void {
+  testTransportOverride = transport;
+}
+
+function base64UrlEncode(input: Buffer | string): string {
+  const buf = typeof input === 'string' ? Buffer.from(input, 'utf8') : input;
+  return buf
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function resolveServiceAccountCredentials(): {
+  spreadsheetId: string;
+  sheetName: string;
+  clientEmail: string;
+  privateKey: string;
+} | null {
+  const spreadsheetId = (process.env.GSHEET_SYNC_SPREADSHEET_ID || '').trim();
+  const sheetName = (process.env.GSHEET_SYNC_SHEET_NAME || 'Data').trim() || 'Data';
+  if (!spreadsheetId) return null;
+
+  let clientEmail = (process.env.GSHEET_SERVICE_ACCOUNT_EMAIL || '').trim();
+  let privateKey = (process.env.GSHEET_SERVICE_ACCOUNT_PRIVATE_KEY || '')
+    .replace(/\\n/g, '\n')
+    .trim();
+
+  const jsonPath = (process.env.GSHEET_SERVICE_ACCOUNT_JSON_PATH || '').trim();
+  if ((!clientEmail || !privateKey) && jsonPath) {
+    if (cachedSaJson && cachedSaJson.path === jsonPath) {
+      clientEmail = cachedSaJson.email;
+      privateKey = cachedSaJson.privateKey;
+    } else if (fs.existsSync(jsonPath)) {
+      const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+      if (parsed?.client_email && parsed?.private_key) {
+        clientEmail = String(parsed.client_email).trim();
+        privateKey = String(parsed.private_key).trim();
+        cachedSaJson = { path: jsonPath, email: clientEmail, privateKey };
+      }
+    }
+  }
+
+  if (!clientEmail || !privateKey) return null;
+  return { spreadsheetId, sheetName, clientEmail, privateKey };
+}
+
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+const NETWORK_ERROR_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN', 'ENOTFOUND']);
+const MAX_RETRY_DELAY_MS = 64000;
+
+function envNumber(name: string, fallback: number): number {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+/**
+ * Google Sheets giới hạn khoảng 60 lần đọc và 60 lần ghi mỗi phút cho một tài
+ * khoản dịch vụ. Lỗi 429 nghĩa là Google đã từ chối yêu cầu, nên luôn an toàn
+ * để thử lại. Lỗi 5xx hoặc lỗi mạng thì chưa chắc Google đã xử lý hay chưa, nên
+ * chỉ thử lại với thao tác ghi đè được nhiều lần (đọc, cập nhật ô), không thử
+ * lại thao tác thêm dòng để tránh dòng bị nhân đôi.
+ */
+async function withSheetsRetry<T>(idempotent: boolean, fn: () => Promise<T>): Promise<T> {
+  const baseMs = envNumber('GSHEET_SYNC_RETRY_BASE_MS', 1000);
+  const maxRetries = envNumber('GSHEET_SYNC_MAX_RETRIES', 6);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err: any) {
+      const status = Number(err?.response?.status);
+      const isNetwork = !err?.response && NETWORK_ERROR_CODES.has(String(err?.code));
+      const retryable = status === 429 || (idempotent && (RETRYABLE_STATUS.has(status) || isNetwork));
+      if (!retryable || attempt >= maxRetries) throw err;
+
+      const retryAfterSec = Number(err?.response?.headers?.['retry-after']);
+      const backoff = baseMs * 2 ** attempt + Math.random() * baseMs;
+      const delay = Math.min(
+        MAX_RETRY_DELAY_MS,
+        Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? Math.max(backoff, retryAfterSec * 1000) : backoff
+      );
+      console.warn(`[GSHEET_SYNC] Google Sheets trả lỗi ${status || err?.code}, thử lại sau ${Math.round(delay)}ms`);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
+export function columnIndexToA1(index: number): string {
+  let n = index;
+  let col = '';
+  while (n >= 0) {
+    col = String.fromCharCode((n % 26) + 65) + col;
+    n = Math.floor(n / 26) - 1;
+  }
+  return col;
+}
+
+export function escapeSheetNameForA1(sheetName: string): string {
+  return `'${sheetName.replace(/'/g, "''")}'`;
+}
+
+export function isSheetsWriteConfigured(): boolean {
+  if (testTransportOverride) return testTransportOverride.isConfigured();
+  return resolveServiceAccountCredentials() !== null;
+}
+
+export function getSheetConfigInfo(): {
+  configured: boolean;
+  spreadsheetIdMasked: string;
+  sheetName: string;
+} {
+  if (testTransportOverride) {
+    const id = testTransportOverride.getSpreadsheetId();
+    return {
+      configured: testTransportOverride.isConfigured(),
+      spreadsheetIdMasked: id ? `${id.slice(0, 6)}...${id.slice(-4)}` : '',
+      sheetName: testTransportOverride.getSheetName(),
+    };
+  }
+  const spreadsheetId = (process.env.GSHEET_SYNC_SPREADSHEET_ID || '').trim();
+  const sheetName = (process.env.GSHEET_SYNC_SHEET_NAME || 'Data').trim() || 'Data';
+  const configured = resolveServiceAccountCredentials() !== null;
+  const spreadsheetIdMasked =
+    spreadsheetId.length > 12
+      ? `${spreadsheetId.slice(0, 6)}...${spreadsheetId.slice(-4)}`
+      : spreadsheetId;
+  return { configured, spreadsheetIdMasked, sheetName };
+}
+
+async function getGoogleAccessToken(clientEmail: string, privateKey: string): Promise<string> {
+  const cacheKey = `${clientEmail}:${privateKey.slice(0, 32)}`;
+  const nowMs = Date.now();
+  if (tokenCache && tokenCache.cacheKey === cacheKey && nowMs < tokenCache.expiresAtMs - 300000) {
+    return tokenCache.token;
+  }
+
+  const nowSec = Math.floor(nowMs / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = base64UrlEncode(
+    JSON.stringify({
+      iss: clientEmail,
+      scope: 'https://www.googleapis.com/auth/spreadsheets',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: nowSec,
+      exp: nowSec + 3600,
+    })
+  );
+  const signingInput = `${header}.${claim}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(signingInput);
+  signer.end();
+  const signature = base64UrlEncode(signer.sign(privateKey));
+  const assertion = `${signingInput}.${signature}`;
+
+  const body = new URLSearchParams({
+    grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+    assertion,
+  });
+
+  const res = await axios.post<{ access_token: string; expires_in?: number }>(
+    'https://oauth2.googleapis.com/token',
+    body.toString(),
+    {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      timeout: 15000,
+    }
+  );
+
+  const token = res.data?.access_token;
+  if (!token) {
+    throw new Error('Không lấy được OAuth token từ Google Service Account');
+  }
+  const expiresInSec = Number(res.data?.expires_in || 3600);
+  tokenCache = {
+    token,
+    expiresAtMs: nowMs + expiresInSec * 1000,
+    cacheKey,
+  };
+  return token;
+}
+
+export function readHeaderFormulas(): Promise<string[]> {
+  return withSheetsRetry(true, async () => {
+    if (testTransportOverride) {
+      return testTransportOverride.readHeaderFormulas
+        ? testTransportOverride.readHeaderFormulas()
+        : [];
+    }
+    return httpReadHeaderFormulas();
+  });
+}
+
+async function httpReadHeaderFormulas(): Promise<string[]> {
+  const creds = resolveServiceAccountCredentials();
+  if (!creds) {
+    throw new Error('Chưa cấu hình Google Service Account & GSHEET_SYNC_SPREADSHEET_ID');
+  }
+
+  const token = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
+  const range = encodeURIComponent(`${escapeSheetNameForA1(creds.sheetName)}!1:1`);
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    creds.spreadsheetId
+  )}/values/${range}?valueRenderOption=FORMULA`;
+
+  const res = await axios.get<{ values?: string[][] }>(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    timeout: 25000,
+  });
+
+  return Array.isArray(res.data?.values?.[0]) ? res.data.values[0] : [];
+}
+
+export function readSheetRows(): Promise<string[][]> {
+  return withSheetsRetry(true, () =>
+    testTransportOverride ? testTransportOverride.readSheetRows() : httpReadSheetRows()
+  );
+}
+
+async function httpReadSheetRows(): Promise<string[][]> {
+  const creds = resolveServiceAccountCredentials();
+  if (!creds) {
+    throw new Error('Chưa cấu hình Google Service Account & GSHEET_SYNC_SPREADSHEET_ID');
+  }
+
+  const token = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
+  const range = encodeURIComponent(`${escapeSheetNameForA1(creds.sheetName)}!A:ZZ`);
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    creds.spreadsheetId
+  )}/values/${range}`;
+
+  const res = await axios.get<{ values?: string[][] }>(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    timeout: 25000,
+  });
+
+  return Array.isArray(res.data?.values) ? res.data.values : [];
+}
+
+// Mỗi lần gọi batchUpdate chỉ tính là 1 yêu cầu ghi, dù chứa nhiều ô.
+const BATCH_UPDATE_CHUNK = 5000;
+
+export async function batchUpdateCells(updates: SheetCellUpdate[]): Promise<void> {
+  for (let i = 0; i < updates.length; i += BATCH_UPDATE_CHUNK) {
+    const chunk = updates.slice(i, i + BATCH_UPDATE_CHUNK);
+    await withSheetsRetry(true, () =>
+      testTransportOverride ? testTransportOverride.batchUpdateCells(chunk) : httpBatchUpdateCells(chunk)
+    );
+  }
+}
+
+async function httpBatchUpdateCells(updates: SheetCellUpdate[]): Promise<void> {
+  const creds = resolveServiceAccountCredentials();
+  if (!creds) {
+    throw new Error('Chưa cấu hình Google Service Account & GSHEET_SYNC_SPREADSHEET_ID');
+  }
+
+  const token = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    creds.spreadsheetId
+  )}/values:batchUpdate`;
+
+  await axios.post(
+    url,
+    { valueInputOption: 'USER_ENTERED', data: updates },
+    { headers: { Authorization: `Bearer ${token}` }, timeout: 25000 }
+  );
+}
+
+/** Thêm nhiều dòng vào cuối Sheet trong một yêu cầu duy nhất. */
+export async function appendSheetRows(rows: any[][]): Promise<void> {
+  if (rows.length === 0) return;
+  await withSheetsRetry(false, () =>
+    testTransportOverride ? testTransportOverride.appendSheetRows(rows) : httpAppendSheetRows(rows)
+  );
+}
+
+async function httpAppendSheetRows(rows: any[][]): Promise<void> {
+  const creds = resolveServiceAccountCredentials();
+  if (!creds) {
+    throw new Error('Chưa cấu hình Google Service Account & GSHEET_SYNC_SPREADSHEET_ID');
+  }
+
+  const token = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
+  const range = encodeURIComponent(`${escapeSheetNameForA1(creds.sheetName)}!A1`);
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    creds.spreadsheetId
+  )}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+
+  await axios.post(
+    url,
+    { values: rows },
+    {
+      headers: { Authorization: `Bearer ${token}` },
+      timeout: 25000,
+    }
+  );
+}

@@ -84,6 +84,10 @@ export interface Idea {
   netReserveStatus?: string; // Trạng thái duy trì/mở rộng
   reasonNote?: string; // Ghi chú lý do (Đăng/Huy)
   laborType?: 'Lao động trực tiếp' | 'Lao động gián tiếp' | '';
+  signedDate?: Date | string;
+  fbPosted?: boolean;
+  fbPostedDate?: Date | string;
+  fbPostUrl?: string;
   updatedAt?: Date | string;
   updatedBy?: string;
 }
@@ -156,6 +160,7 @@ export type IdeaHistoryAction =
   | 'payment_update'
   | 'import_update'
   | 'odoo_sync'
+  | 'gsheet_sync'
   | 'delete'
   | 'a3_update';
 
@@ -166,6 +171,7 @@ export type IdeaHistorySource =
   | 'payment_toggle'
   | 'excel_import'
   | 'odoo_sync'
+  | 'gsheet_sync'
   | 'admin_delete'
   | 'a3_report';
 

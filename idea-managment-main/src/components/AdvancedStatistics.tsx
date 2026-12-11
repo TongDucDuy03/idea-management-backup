@@ -1070,136 +1070,140 @@ const AdvancedStatistics: React.FC<AdvancedStatisticsProps> = ({
         </Grid>
       </Grid>
 
-      {/* SECTION 2: Giá trị làm lợi & Tiền thưởng */}
-      <Box sx={{ pt: 1 }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#0F172A', mb: 0.25 }}>
-          Phân tích Giá trị làm lợi &amp; Kinh phí khen thưởng
-        </Typography>
-        <Typography variant="caption" sx={{ color: '#64748B' }}>
-          Đơn vị tính trên trục biểu đồ: Triệu VNĐ (M)
-        </Typography>
-      </Box>
+      {/* SECTION 2: Giá trị làm lợi & Tiền thưởng (chỉ admin) */}
+      {!isViewOnly && (
+        <>
+        <Box sx={{ pt: 1 }}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#0F172A', mb: 0.25 }}>
+            Phân tích Giá trị làm lợi &amp; Kinh phí khen thưởng
+          </Typography>
+          <Typography variant="caption" sx={{ color: '#64748B' }}>
+            Đơn vị tính trên trục biểu đồ: Triệu VNĐ (M)
+          </Typography>
+        </Box>
 
-      <Grid container spacing={2.5}>
-        <Grid item xs={12} md={6}>
-          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
-              Top Phòng ban có Giá trị Làm lợi Cao nhất
-            </Typography>
-            {topDeptByBenefit.length === 0 ? (
-              <EmptyChartPlaceholder />
-            ) : (
-              <Box sx={{ flex: 1, minHeight: 0 }}>
-                <Bar
-                  ref={departmentBenefitRef}
-                  data={departmentBenefitChartData}
-                  options={moneyHorizontalOptions}
-                  onClick={event => {
-                    const chart = departmentBenefitRef.current;
-                    if (!chart) return;
-                    const elements = getElementAtEvent(chart, event);
-                    if (!elements || elements.length === 0) return;
-                    const index = (elements[0] as any).index as number;
-                    const dept = topDeptByBenefit[index]?.[0];
-                    if (dept) navigateToAdmin(buildQuery({ department: dept }));
-                  }}
-                />
-              </Box>
-            )}
-          </Card>
-        </Grid>
+        <Grid container spacing={2.5}>
+          <Grid item xs={12} md={6}>
+            <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
+                Top Phòng ban có Giá trị Làm lợi Cao nhất
+              </Typography>
+              {topDeptByBenefit.length === 0 ? (
+                <EmptyChartPlaceholder />
+              ) : (
+                <Box sx={{ flex: 1, minHeight: 0 }}>
+                  <Bar
+                    ref={departmentBenefitRef}
+                    data={departmentBenefitChartData}
+                    options={moneyHorizontalOptions}
+                    onClick={event => {
+                      const chart = departmentBenefitRef.current;
+                      if (!chart) return;
+                      const elements = getElementAtEvent(chart, event);
+                      if (!elements || elements.length === 0) return;
+                      const index = (elements[0] as any).index as number;
+                      const dept = topDeptByBenefit[index]?.[0];
+                      if (dept) navigateToAdmin(buildQuery({ department: dept }));
+                    }}
+                  />
+                </Box>
+              )}
+            </Card>
+          </Grid>
 
-        <Grid item xs={12} md={6}>
-          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
-              Top Phòng ban có Tiền thưởng Cao nhất
-            </Typography>
-            {topDeptByReward.length === 0 ? (
-              <EmptyChartPlaceholder />
-            ) : (
-              <Box sx={{ flex: 1, minHeight: 0 }}>
-                <Bar
-                  ref={departmentRewardRef}
-                  data={departmentRewardChartData}
-                  options={moneyHorizontalOptions}
-                  onClick={event => {
-                    const chart = departmentRewardRef.current;
-                    if (!chart) return;
-                    const elements = getElementAtEvent(chart, event);
-                    if (!elements || elements.length === 0) return;
-                    const index = (elements[0] as any).index as number;
-                    const dept = topDeptByReward[index]?.[0];
-                    if (dept) navigateToAdmin(buildQuery({ department: dept }));
-                  }}
-                />
-              </Box>
-            )}
-          </Card>
-        </Grid>
+          <Grid item xs={12} md={6}>
+            <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
+                Top Phòng ban có Tiền thưởng Cao nhất
+              </Typography>
+              {topDeptByReward.length === 0 ? (
+                <EmptyChartPlaceholder />
+              ) : (
+                <Box sx={{ flex: 1, minHeight: 0 }}>
+                  <Bar
+                    ref={departmentRewardRef}
+                    data={departmentRewardChartData}
+                    options={moneyHorizontalOptions}
+                    onClick={event => {
+                      const chart = departmentRewardRef.current;
+                      if (!chart) return;
+                      const elements = getElementAtEvent(chart, event);
+                      if (!elements || elements.length === 0) return;
+                      const index = (elements[0] as any).index as number;
+                      const dept = topDeptByReward[index]?.[0];
+                      if (dept) navigateToAdmin(buildQuery({ department: dept }));
+                    }}
+                  />
+                </Box>
+              )}
+            </Card>
+          </Grid>
 
-        <Grid item xs={12} md={6}>
-          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
-              Top Cá nhân có Tiền thưởng Cao nhất
-            </Typography>
-            {topUsersByReward.length === 0 ? (
-              <EmptyChartPlaceholder />
-            ) : (
-              <Box sx={{ flex: 1, minHeight: 0 }}>
-                <Bar
-                  ref={userRewardRef}
-                  data={userRewardChartData}
-                  options={moneyHorizontalOptions}
-                  onClick={event => {
-                    const chart = userRewardRef.current;
-                    if (!chart) return;
-                    const elements = getElementAtEvent(chart, event);
-                    if (!elements || elements.length === 0) return;
-                    const index = (elements[0] as any).index as number;
-                    const user = topUsersByReward[index];
-                    if (user) navigateToAdmin(buildQuery({ fullName: user.name }));
-                  }}
-                />
-              </Box>
-            )}
-          </Card>
-        </Grid>
+          <Grid item xs={12} md={6}>
+            <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
+                Top Cá nhân có Tiền thưởng Cao nhất
+              </Typography>
+              {topUsersByReward.length === 0 ? (
+                <EmptyChartPlaceholder />
+              ) : (
+                <Box sx={{ flex: 1, minHeight: 0 }}>
+                  <Bar
+                    ref={userRewardRef}
+                    data={userRewardChartData}
+                    options={moneyHorizontalOptions}
+                    onClick={event => {
+                      const chart = userRewardRef.current;
+                      if (!chart) return;
+                      const elements = getElementAtEvent(chart, event);
+                      if (!elements || elements.length === 0) return;
+                      const index = (elements[0] as any).index as number;
+                      const user = topUsersByReward[index];
+                      if (user) navigateToAdmin(buildQuery({ fullName: user.name }));
+                    }}
+                  />
+                </Box>
+              )}
+            </Card>
+          </Grid>
 
-        <Grid item xs={12} md={6}>
-          <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
-              Kinh phí thưởng theo từng tháng
-            </Typography>
-            {monthlyRewardLabels.length === 0 ? (
-              <EmptyChartPlaceholder />
-            ) : (
-              <Box sx={{ flex: 1, minHeight: 0 }}>
-                <Bar
-                  ref={monthlyRewardRef}
-                  data={monthlyRewardChartData}
-                  options={moneyVerticalOptions}
-                  onClick={event => {
-                    const chart = monthlyRewardRef.current;
-                    if (!chart) return;
-                    const elements = getElementAtEvent(chart, event);
-                    if (!elements || elements.length === 0) return;
-                    const index = (elements[0] as any).index as number;
-                    const monthLabel = monthlyRewardLabels[index];
-                    if (monthLabel) {
-                      const [year, month] = monthLabel.split('-');
-                      const startDate = `${year}-${month}-01`;
-                      const endDate = formatLocalDate(
-                        new Date(parseInt(year, 10), parseInt(month, 10), 0)
-                      );
-                      navigateToAdmin(buildQuery({ dateFrom: startDate, dateTo: endDate }));
-                    }
-                  }}
-                />
-              </Box>
-            )}
-          </Card>
+          <Grid item xs={12} md={6}>
+            <Card elevation={0} sx={{ ...cardSurfaceSx, height: 360, display: 'flex', flexDirection: 'column' }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, color: '#0F172A', mb: 1.5 }}>
+                Kinh phí thưởng theo từng tháng
+              </Typography>
+              {monthlyRewardLabels.length === 0 ? (
+                <EmptyChartPlaceholder />
+              ) : (
+                <Box sx={{ flex: 1, minHeight: 0 }}>
+                  <Bar
+                    ref={monthlyRewardRef}
+                    data={monthlyRewardChartData}
+                    options={moneyVerticalOptions}
+                    onClick={event => {
+                      const chart = monthlyRewardRef.current;
+                      if (!chart) return;
+                      const elements = getElementAtEvent(chart, event);
+                      if (!elements || elements.length === 0) return;
+                      const index = (elements[0] as any).index as number;
+                      const monthLabel = monthlyRewardLabels[index];
+                      if (monthLabel) {
+                        const [year, month] = monthLabel.split('-');
+                        const startDate = `${year}-${month}-01`;
+                        const endDate = formatLocalDate(
+                          new Date(parseInt(year, 10), parseInt(month, 10), 0)
+                        );
+                        navigateToAdmin(buildQuery({ dateFrom: startDate, dateTo: endDate }));
+                      }
+                    }}
+                  />
+                </Box>
+              )}
+            </Card>
+          </Grid>
         </Grid>
-      </Grid>
+        </>
+      )}
 
       {/* SECTION 3: Chất lượng & Tỷ trọng đóng góp */}
       <Box sx={{ pt: 1 }}>

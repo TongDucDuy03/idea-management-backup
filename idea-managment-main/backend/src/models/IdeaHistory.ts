@@ -6,6 +6,7 @@ export type IdeaHistoryAction =
   | 'payment_update'
   | 'import_update'
   | 'odoo_sync'
+  | 'gsheet_sync'
   | 'delete'
   | 'a3_update';
 
@@ -16,6 +17,7 @@ export type IdeaHistorySource =
   | 'payment_toggle'
   | 'excel_import'
   | 'odoo_sync'
+  | 'gsheet_sync'
   | 'admin_delete'
   | 'a3_report';
 
@@ -79,12 +81,12 @@ const IdeaHistorySchema = new Schema<IIdeaHistory>({
   ideaCode: { type: String, required: true },
   action: {
     type: String,
-    enum: ['create', 'update', 'payment_update', 'import_update', 'odoo_sync', 'delete', 'a3_update'],
+    enum: ['create', 'update', 'payment_update', 'import_update', 'odoo_sync', 'gsheet_sync', 'delete', 'a3_update'],
     required: true,
   },
   source: {
     type: String,
-    enum: ['public_submit', 'admin_create', 'admin_edit', 'payment_toggle', 'excel_import', 'odoo_sync', 'admin_delete', 'a3_report'],
+    enum: ['public_submit', 'admin_create', 'admin_edit', 'payment_toggle', 'excel_import', 'odoo_sync', 'gsheet_sync', 'admin_delete', 'a3_report'],
     required: true,
   },
   actor: { type: IdeaHistoryActorSchema, required: true },
