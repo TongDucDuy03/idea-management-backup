@@ -3,6 +3,7 @@ import { AuthRequest } from '../middleware/auth';
 import { getSheetConfigInfo } from '../services/googleSheetsClient';
 import {
   applySheetRowToIdea,
+  countPendingSheetDeletes,
   countPendingSheetPushes,
   generateAppsScriptTemplate,
   getSyncRuntimeState,
@@ -10,6 +11,10 @@ import {
   pushAllIdeasToSheet,
   syncSheetToWebBatch,
 } from '../services/sheetSyncService';
+
+function asPlainObject(value: unknown): Record<string, any> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : undefined;
+}
 
 export const sheetToWebWebhookHandler = async (req: Request, res: Response) => {
   try {
@@ -22,6 +27,7 @@ export const sheetToWebWebhookHandler = async (req: Request, res: Response) => {
         const resItem = await applySheetRowToIdea({
           ideaCode: row?.ideaCode,
           fields: row?.fields && typeof row.fields === 'object' ? row.fields : {},
+          fillIfEmpty: asPlainObject(row?.fillIfEmpty),
           editor,
           sourceLabel: 'Đồng bộ từ Google Sheet',
         });
@@ -35,6 +41,7 @@ export const sheetToWebWebhookHandler = async (req: Request, res: Response) => {
       const result = await applySheetRowToIdea({
         ideaCode: body.ideaCode,
         fields: body.fields,
+        fillIfEmpty: asPlainObject(body.fillIfEmpty),
         editor,
         sourceLabel: 'Đồng bộ từ Google Sheet',
       });
@@ -72,6 +79,7 @@ export const getSyncStatusHandler = async (_req: AuthRequest, res: Response) => 
       spreadsheetIdMasked: sheetInfo.spreadsheetIdMasked,
       sheetName: sheetInfo.sheetName,
       pendingPushCount: sheetInfo.configured ? await countPendingSheetPushes() : 0,
+      pendingDeleteCount: sheetInfo.configured ? await countPendingSheetDeletes() : 0,
       runtime: getSyncRuntimeState(),
       appsScriptCode: generateAppsScriptTemplate(apiBaseUrl),
     });
@@ -104,7 +112,7 @@ export const pushAllToSheetHandler = async (_req: AuthRequest, res: Response) =>
   try {
     const result = await pushAllIdeasToSheet();
     return res.json({
-      message: `Đã đẩy ${result.totalIdeas} ý tưởng sang Google Sheet (cập nhật ${result.updatedRows}, thêm mới ${result.appendedRows})`,
+      message: `Đã đẩy ${result.totalIdeas} ý tưởng sang Google Sheet (cập nhật ${result.updatedRows}, thêm mới ${result.appendedRows}${result.deletedRows ? `, xoá ${result.deletedRows} dòng của ý tưởng đã xoá trên Web` : ''})`,
       result,
     });
   } catch (error: any) {

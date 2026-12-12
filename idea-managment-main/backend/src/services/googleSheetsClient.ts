@@ -25,7 +25,6 @@ interface TokenCache {
 }
 
 let tokenCache: TokenCache | null = null;
-let sheetIdCache: { key: string; sheetId: number } | null = null;
 let cachedSaJson: { path: string; email: string; privateKey: string } | null = null;
 let testTransportOverride: GoogleSheetsTransport | null = null;
 
@@ -329,15 +328,23 @@ async function httpAppendSheetRows(rows: any[][]): Promise<void> {
   );
 }
 
-async function resolveSheetId(
-  creds: { spreadsheetId: string; sheetName: string },
-  token: string
-): Promise<number> {
-  const key = `${creds.spreadsheetId}:${creds.sheetName}`;
-  if (sheetIdCache && sheetIdCache.key === key) {
-    return sheetIdCache.sheetId;
+interface DeleteTarget {
+  spreadsheetId: string;
+  sheetId: number;
+  token: string;
+}
+
+/**
+ * Tra sheetId của tab theo tên ở mỗi lần xoá, không lưu đệm: nếu tab bị đổi tên
+ * và một tab mới mang tên cũ, lệnh xoá vẫn nhắm đúng tab đang có tên đó.
+ */
+async function resolveDeleteTarget(): Promise<DeleteTarget> {
+  const creds = resolveServiceAccountCredentials();
+  if (!creds) {
+    throw new Error('Chưa cấu hình Google Service Account & GSHEET_SYNC_SPREADSHEET_ID');
   }
 
+  const token = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     creds.spreadsheetId
   )}?fields=sheets(properties(sheetId,title))`;
@@ -355,37 +362,38 @@ async function resolveSheetId(
   if (typeof sheetId !== 'number') {
     throw new Error(`Không tìm thấy tab "${creds.sheetName}" trong Google Sheet`);
   }
-
-  sheetIdCache = { key, sheetId };
-  return sheetId;
+  return { spreadsheetId: creds.spreadsheetId, sheetId, token };
 }
 
-/** Xoá các dòng dữ liệu (>= 2) trên Sheet theo thứ tự giảm dần để không lệch chỉ số. */
-export async function deleteSheetRows(rowNumbers1Based: number[]): Promise<void> {
-  const sortedDesc = Array.from(
-    new Set(rowNumbers1Based.filter((n) => Number.isInteger(n) && n >= 2))
-  ).sort((a, b) => b - a);
-  if (sortedDesc.length === 0) return;
+/**
+ * Xoá các dòng dữ liệu (>= 2) trên Sheet, theo thứ tự giảm dần để không lệch chỉ số.
+ *
+ * findRows trả về số dòng cần xoá và được gọi ngay trước mỗi lần gửi lệnh xoá,
+ * kể cả lần thử lại sau lỗi 429: người dùng có thể chèn hoặc sắp xếp dòng trên
+ * Sheet bất cứ lúc nào, nên số dòng đọc từ trước có thể đã trỏ sang dòng khác.
+ * Trả về số dòng đã xoá.
+ */
+export async function deleteSheetRows(findRows: () => Promise<number[]>): Promise<number> {
+  return withSheetsRetry(false, async () => {
+    // Tra tab trước khi tìm dòng để khoảng hở giữa lúc đọc và lúc xoá là ngắn nhất
+    const target = testTransportOverride ? null : await resolveDeleteTarget();
+    const sortedDesc = Array.from(
+      new Set((await findRows()).filter((n) => Number.isInteger(n) && n >= 2))
+    ).sort((a, b) => b - a);
+    if (sortedDesc.length === 0) return 0;
 
-  await withSheetsRetry(false, async () => {
     if (testTransportOverride) {
       await testTransportOverride.deleteSheetRows?.(sortedDesc);
-      return;
+    } else {
+      await httpDeleteSheetRows(target as DeleteTarget, sortedDesc);
     }
-    await httpDeleteSheetRows(sortedDesc);
+    return sortedDesc.length;
   });
 }
 
-async function httpDeleteSheetRows(sortedDesc: number[]): Promise<void> {
-  const creds = resolveServiceAccountCredentials();
-  if (!creds) {
-    throw new Error('Chưa cấu hình Google Service Account & GSHEET_SYNC_SPREADSHEET_ID');
-  }
-
-  const token = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
-  const sheetId = await resolveSheetId(creds, token);
+async function httpDeleteSheetRows(target: DeleteTarget, sortedDesc: number[]): Promise<void> {
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
-    creds.spreadsheetId
+    target.spreadsheetId
   )}:batchUpdate`;
 
   await axios.post(
@@ -394,7 +402,7 @@ async function httpDeleteSheetRows(sortedDesc: number[]): Promise<void> {
       requests: sortedDesc.map((rowNum) => ({
         deleteDimension: {
           range: {
-            sheetId,
+            sheetId: target.sheetId,
             dimension: 'ROWS',
             startIndex: rowNum - 1,
             endIndex: rowNum,
@@ -403,7 +411,7 @@ async function httpDeleteSheetRows(sortedDesc: number[]): Promise<void> {
       })),
     },
     {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${target.token}` },
       timeout: 25000,
     }
   );

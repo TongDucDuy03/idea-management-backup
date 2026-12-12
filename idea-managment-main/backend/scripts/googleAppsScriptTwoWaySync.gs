@@ -11,11 +11,27 @@
  *    - SYNC_SECRET   = <giá trị GSHEET_SYNC_SECRET trong file backend/.env>
  * 4. Vào Triggers (biểu tượng đồng hồ) > Add Trigger:
  *    - Function: onEditSync | Event source: From spreadsheet | Event type: On edit
+ * 5. Tab QĐ-CT: script tìm cột theo TÊN tiêu đề ở dòng 1 (không theo vị trí), nên cần đủ các cột:
+ *    "Mã ý tưởng", "Tình trạng", "Tình trạng đăng bài", "Ngày Ký thưởng", "Ngày Đăng bài".
+ *    Thiếu cột hoặc 2 cột trùng tên thì script dừng và báo lỗi (xem ở Executions).
+ *    Muốn xem kết quả đồng bộ của QĐ-CT, thêm một cột tiêu đề "Trạng thái đồng bộ"; nếu không có
+ *    cột này, lỗi được ghi thành ghi chú (note) ở ô Mã ý tưởng.
  */
 
-var SYNC_SHEET_NAME = 'Data';
+var SYNC_SHEET_NAME = "Data";
 var QDCT_SHEET_NAME = 'QĐ-CT';
+var SYNC_STATUS_HEADER = 'Trạng thái đồng bộ';
 var IGNORED_HEADERS = { 'Mã ý tưởng': true, 'Ngày gửi': true, 'Trạng thái đồng bộ': true };
+// Tab QĐ-CT: các cột được tìm theo tên tiêu đề ở dòng 1, không theo vị trí
+var QDCT_COLUMNS = {
+  code: 'Mã ý tưởng',
+  signStatus: 'Tình trạng',
+  postStatus: 'Tình trạng đăng bài',
+  signDate: 'Ngày Ký thưởng',
+  postDate: 'Ngày Đăng bài'
+};
+var SYNC_NOTE_PREFIX = '[Đồng bộ Web] ';
+var SEND_CHUNK_ROWS = 50;
 
 function addVicoWebSyncMenu_() {
   SpreadsheetApp.getUi()
@@ -46,97 +62,145 @@ function onEditSync(e) {
   }
   if (sheetName !== SYNC_SHEET_NAME) return;
 
-  var startRow = e.range.getRow();
-  var numRows = e.range.getNumRows();
-  if (startRow + numRows - 1 < 2) return;
+  var startRow = Math.max(2, e.range.getRow());
+  var endRow = e.range.getRow() + e.range.getNumRows() - 1;
+  if (endRow < startRow) return;
 
   var lastCol = sheet.getLastColumn();
   var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
   var idCol = headers.indexOf('Mã ý tưởng') + 1;
   if (idCol <= 0) return;
-  var statusCol = headers.indexOf('Trạng thái đồng bộ') + 1;
+  var statusCol = headers.indexOf(SYNC_STATUS_HEADER) + 1;
 
   var startCol = e.range.getColumn();
-  var numCols = e.range.getNumColumns();
+  var endCol = Math.min(lastCol, startCol + e.range.getNumColumns() - 1);
   var editor = (e.user && e.user.getEmail()) ? e.user.getEmail() : 'Google Sheet User';
 
+  // Đọc gộp cả khối dòng được sửa trong một lần (đọc từng ô rất chậm khi dán nhiều dòng)
+  var block = sheet.getRange(startRow, 1, endRow - startRow + 1, lastCol).getDisplayValues();
   var payloadRows = [];
-  for (var r = Math.max(2, startRow); r < startRow + numRows; r++) {
-    var ideaCode = String(sheet.getRange(r, idCol).getValue() || '').trim();
+  for (var i = 0; i < block.length; i++) {
+    var ideaCode = String(block[i][idCol - 1] || '').trim();
     if (!ideaCode) continue;
     var fields = {};
     var hasField = false;
-    for (var c = startCol; c < startCol + numCols; c++) {
+    for (var c = startCol; c <= endCol; c++) {
       var colName = String(headers[c - 1] || '').trim();
       if (!colName || IGNORED_HEADERS[colName] || fields.hasOwnProperty(colName)) continue;
-      fields[colName] = sheet.getRange(r, c).getDisplayValue();
+      fields[colName] = block[i][c - 1];
       hasField = true;
     }
     if (hasField) {
-      payloadRows.push({ row: r, ideaCode: ideaCode, fields: fields });
+      payloadRows.push({ row: startRow + i, ideaCode: ideaCode, fields: fields });
     }
   }
 
-  if (payloadRows.length === 0) return;
-  sendRowsToWeb_(sheet, statusCol, editor, payloadRows);
+  sendInChunks_(sheet, statusCol, 0, editor, payloadRows);
 }
 
 function handleQdctEdit_(sheet, e) {
-  var startRow = e.range.getRow();
-  var numRows = e.range.getNumRows();
-  if (startRow + numRows - 1 < 2) return;
+  var startRow = Math.max(2, e.range.getRow());
+  var endRow = e.range.getRow() + e.range.getNumRows() - 1;
+  if (endRow < startRow) return;
+
+  var lastCol = sheet.getLastColumn();
+  var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var col = findQdctColumns_(headers);
 
   var startCol = e.range.getColumn();
   var endCol = startCol + e.range.getNumColumns() - 1;
+  var touches = function (c) { return startCol <= c && c <= endCol; };
+  if (!touches(col.signStatus) && !touches(col.signDate) && !touches(col.postStatus) && !touches(col.postDate)) return;
+
   var editor = (e.user && e.user.getEmail()) ? e.user.getEmail() : 'Google Sheet (QĐ-CT)';
-  var todayYmd = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
+  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone();
+  var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  var range = sheet.getRange(startRow, 1, endRow - startRow + 1, lastCol);
+  var values = range.getValues();
+  var display = range.getDisplayValues();
   var payloadRows = [];
 
-  for (var r = Math.max(2, startRow); r < startRow + numRows; r++) {
-    var ideaCode = String(sheet.getRange(r, 2).getValue() || '').trim(); // Cột B: Mã ý tưởng
+  for (var i = 0; i < values.length; i++) {
+    var ideaCode = String(display[i][col.code - 1] || '').trim();
     if (!ideaCode) continue;
     var fields = {};
-    var hasField = false;
+    var fillIfEmpty = {};
+    var signDate = toYmd_(values[i][col.signDate - 1], display[i][col.signDate - 1], tz);
+    var postDate = toYmd_(values[i][col.postDate - 1], display[i][col.postDate - 1], tz);
 
-    // Cột L (12): Tình trạng -> "Đã ký" | Cột U (21): Ngày Ký thưởng
-    if (startCol <= 12 && endCol >= 12) {
-      if (String(sheet.getRange(r, 12).getDisplayValue() || '').trim() === 'Đã ký') {
-        fields['Ngày ký duyệt'] = todayYmd;
-        hasField = true;
-      }
-    }
-    if (startCol <= 21 && endCol >= 21) {
-      var signVal = String(sheet.getRange(r, 21).getDisplayValue() || '').trim();
-      fields['Ngày ký duyệt'] = signVal;
-      hasField = true;
+    // Ngày ký: luôn lấy ngày thật ở cột "Ngày Ký thưởng". Chỉ khi cột đó trống mới đề
+    // nghị ngày hôm nay, và Web chỉ dùng ngày đó nếu ý tưởng chưa có ngày ký.
+    if (touches(col.signDate)) {
+      fields['Ngày ký duyệt'] = signDate;
+    } else if (touches(col.signStatus) && String(display[i][col.signStatus - 1] || '').trim() === 'Đã ký') {
+      if (signDate) fields['Ngày ký duyệt'] = signDate;
+      else fillIfEmpty['Ngày ký duyệt'] = today;
     }
 
-    // Cột Q (17): Tình trạng đăng bài -> "Đã đăng" | Cột V (22): Ngày Đăng bài
-    if (startCol <= 17 && endCol >= 17) {
-      var postStatus = String(sheet.getRange(r, 17).getDisplayValue() || '').trim();
+    // Đăng FB: tương tự, với cột "Ngày Đăng bài"
+    if (touches(col.postStatus)) {
+      var postStatus = String(display[i][col.postStatus - 1] || '').trim();
       if (postStatus === 'Đã đăng') {
         fields['Đã đăng FB'] = 'Đã đăng';
-        fields['Ngày đăng FB'] = todayYmd;
-        hasField = true;
+        if (!touches(col.postDate)) {
+          if (postDate) fields['Ngày đăng FB'] = postDate;
+          else fillIfEmpty['Ngày đăng FB'] = today;
+        }
       } else if (postStatus === '' || postStatus === 'Chưa đăng') {
         fields['Đã đăng FB'] = 'Chưa đăng';
-        hasField = true;
       }
     }
-    if (startCol <= 22 && endCol >= 22) {
-      var postVal = String(sheet.getRange(r, 22).getDisplayValue() || '').trim();
-      fields['Ngày đăng FB'] = postVal;
-      if (postVal) fields['Đã đăng FB'] = 'Đã đăng';
-      hasField = true;
+    if (touches(col.postDate)) {
+      fields['Ngày đăng FB'] = postDate;
+      if (postDate) fields['Đã đăng FB'] = 'Đã đăng';
     }
 
-    if (hasField) {
-      payloadRows.push({ row: r, ideaCode: ideaCode, fields: fields });
-    }
+    var item = { row: startRow + i, ideaCode: ideaCode, fields: fields };
+    if (Object.keys(fillIfEmpty).length > 0) item.fillIfEmpty = fillIfEmpty;
+    if (Object.keys(fields).length > 0 || item.fillIfEmpty) payloadRows.push(item);
   }
 
-  if (payloadRows.length === 0) return;
-  sendRowsToWeb_(sheet, 0, editor, payloadRows);
+  var statusCol = indexOfHeader_(headers, SYNC_STATUS_HEADER) + 1;
+  sendInChunks_(sheet, statusCol, col.code, editor, payloadRows);
+}
+
+function indexOfHeader_(headers, name) {
+  var wanted = String(name).trim().toLowerCase();
+  for (var i = 0; i < headers.length; i++) {
+    if (String(headers[i] || '').trim().toLowerCase() === wanted) return i;
+  }
+  return -1;
+}
+
+// Thiếu cột hoặc có 2 cột trùng tên thì dừng hẳn, thay vì đoán và đọc nhầm cột
+function findQdctColumns_(headers) {
+  var col = {};
+  var problems = [];
+  for (var key in QDCT_COLUMNS) {
+    var name = QDCT_COLUMNS[key];
+    var matches = 0;
+    for (var i = 0; i < headers.length; i++) {
+      if (String(headers[i] || '').trim().toLowerCase() === name.toLowerCase()) {
+        matches++;
+        if (matches === 1) col[key] = i + 1;
+      }
+    }
+    if (matches === 0) problems.push('thiếu cột "' + name + '"');
+    if (matches > 1) problems.push('có ' + matches + ' cột cùng tên "' + name + '"');
+  }
+  if (problems.length > 0) {
+    throw new Error('Tab ' + QDCT_SHEET_NAME + ': ' + problems.join(', ') + '. Không đồng bộ để tránh đọc nhầm cột.');
+  }
+  return col;
+}
+
+// Ô ngày được Sheets trả về dạng Date: chuẩn hoá về yyyy-MM-dd theo múi giờ của
+// file, không phụ thuộc cách hiển thị (vd. "6-Jan-2026").
+function toYmd_(value, display, tz) {
+  if (Object.prototype.toString.call(value) === '[object Date]' && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, tz, 'yyyy-MM-dd');
+  }
+  return String(display == null ? '' : display).trim();
 }
 
 function syncSelectedRows() {
@@ -160,7 +224,7 @@ function syncRowRange_(sheet, fromRow, toRow) {
   var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
   var idCol = headers.indexOf('Mã ý tưởng') + 1;
   if (idCol <= 0) return;
-  var statusCol = headers.indexOf('Trạng thái đồng bộ') + 1;
+  var statusCol = headers.indexOf(SYNC_STATUS_HEADER) + 1;
   var start = Math.max(2, fromRow);
   var count = toRow - start + 1;
   if (count <= 0) return;
@@ -185,12 +249,16 @@ function syncRowRange_(sheet, fromRow, toRow) {
     payloadRows.push({ row: start + i, ideaCode: ideaCode, fields: fields });
   }
 
-  for (var idx = 0; idx < payloadRows.length; idx += 50) {
-    sendRowsToWeb_(sheet, statusCol, 'Google Sheet Batch', payloadRows.slice(idx, idx + 50));
+  sendInChunks_(sheet, statusCol, 0, 'Google Sheet Batch', payloadRows);
+}
+
+function sendInChunks_(sheet, statusCol, noteCol, editor, payloadRows) {
+  for (var idx = 0; idx < payloadRows.length; idx += SEND_CHUNK_ROWS) {
+    sendRowsToWeb_(sheet, statusCol, noteCol, editor, payloadRows.slice(idx, idx + SEND_CHUNK_ROWS));
   }
 }
 
-function sendRowsToWeb_(sheet, statusCol, editor, payloadRows) {
+function sendRowsToWeb_(sheet, statusCol, noteCol, editor, payloadRows) {
   var cfg = getSyncConfig_();
   var res = UrlFetchApp.fetch(cfg.endpoint, {
     method: 'post',
@@ -199,18 +267,38 @@ function sendRowsToWeb_(sheet, statusCol, editor, payloadRows) {
     payload: JSON.stringify({
       editor: editor,
       rows: payloadRows.map(function (item) {
-        return { ideaCode: item.ideaCode, fields: item.fields };
+        return { ideaCode: item.ideaCode, fields: item.fields, fillIfEmpty: item.fillIfEmpty };
       }),
     }),
     muteHttpExceptions: true,
   });
 
-  if (statusCol <= 0) return;
+  if (statusCol <= 0 && noteCol <= 0) return;
   var data = {};
   try { data = JSON.parse(res.getContentText() || '{}'); } catch (err) {}
   var results = data.results || [];
   for (var i = 0; i < payloadRows.length; i++) {
-    var msg = results[i] ? results[i].message : ('HTTP ' + res.getResponseCode());
-    sheet.getRange(payloadRows[i].row, statusCol).setValue(msg);
+    var result = results[i];
+    var msg = result ? result.message : ('HTTP ' + res.getResponseCode());
+    if (statusCol > 0) {
+      sheet.getRange(payloadRows[i].row, statusCol).setValue(msg);
+    } else {
+      showSyncNote_(sheet.getRange(payloadRows[i].row, noteCol), result, msg);
+    }
   }
+}
+
+// Tab không có cột "Trạng thái đồng bộ": báo lỗi bằng ghi chú (note) ở ô Mã ý tưởng.
+// Chỉ đụng tới ghi chú do script tạo (bắt đầu bằng SYNC_NOTE_PREFIX), không bao giờ
+// ghi đè hay xoá ghi chú do người dùng tự viết.
+function showSyncNote_(cell, result, msg) {
+  var current = String(cell.getNote() || '');
+  if (current !== '' && current.indexOf(SYNC_NOTE_PREFIX) !== 0) return;
+  var ok = result && (result.status === 'updated' || result.status === 'unchanged') &&
+    !(result.warnings && result.warnings.length);
+  if (ok) {
+    if (current !== '') cell.setNote('');
+    return;
+  }
+  cell.setNote(SYNC_NOTE_PREFIX + msg);
 }

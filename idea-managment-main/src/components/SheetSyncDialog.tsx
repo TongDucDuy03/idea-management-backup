@@ -55,6 +55,7 @@ interface SyncStatusResponse {
   spreadsheetIdMasked: string;
   sheetName: string;
   pendingPushCount?: number;
+  pendingDeleteCount?: number;
   runtime?: {
     lastBatchPull?: SheetBatchSyncSummary;
     lastPushAt?: string;
@@ -286,6 +287,12 @@ const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSync
                     {`Có ${statusData.pendingPushCount} ý tưởng thay đổi trên Web chưa lên được Google Sheet. `}
                     Khi kéo từ Sheet, các ý tưởng này sẽ được bỏ qua để không bị ghi đè bằng dữ liệu cũ.
                     Bấm <strong>Đẩy toàn bộ Web sang Sheet</strong> để đồng bộ lại.
+                  </Alert>
+                )}
+                {(statusData.pendingDeleteCount || 0) > 0 && (
+                  <Alert severity="warning" sx={{ mt: 1 }}>
+                    {`Có ${statusData.pendingDeleteCount} ý tưởng đã xoá trên Web nhưng dòng trên Google Sheet chưa xoá được. `}
+                    Hệ thống sẽ tự thử lại ở lần đồng bộ tiếp theo, hoặc bấm <strong>Đẩy toàn bộ Web sang Sheet</strong> để xoá ngay.
                   </Alert>
                 )}
               </Paper>

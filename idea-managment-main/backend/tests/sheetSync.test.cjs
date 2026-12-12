@@ -62,6 +62,7 @@ beforeEach(async () => {
     Idea.deleteMany({}),
     IdeaHistory.deleteMany({}),
     RateBucket.deleteMany({}),
+    mongoose.connection.collection('sheetpendingdeletes').deleteMany({}),
   ]);
   await User.create([
     { username: 'admin', password, role: 'admin' },
@@ -313,11 +314,14 @@ function fakeSheet(rows, headerFormulas = []) {
     updates: [],
     deletedRows: [],
     calls: { read: 0, batchUpdate: 0, append: 0, delete: 0 },
-    failures: { read: [], batchUpdate: [], append: [], delete: [] },
+    failures: { read: [], batchUpdate: [], append: [], delete: [], formulas: [] },
+    // hooks[op](sheet) runs at the start of a call: lets a test play a person editing the sheet meanwhile
+    hooks: {},
     failNext(op, ...errors) { sheet.failures[op].push(...errors); },
   };
-  const maybeFail = (op) => {
-    sheet.calls[op] += 1;
+  const maybeFail = async (op) => {
+    if (op in sheet.calls) sheet.calls[op] += 1;
+    if (sheet.hooks[op]) await sheet.hooks[op](sheet);
     const err = sheet.failures[op].shift();
     if (err) throw err;
   };
@@ -326,12 +330,15 @@ function fakeSheet(rows, headerFormulas = []) {
     getSpreadsheetId: () => '1AbCdefGhIjKlMnOpQrStUvWxYz',
     getSheetName: () => 'Trang tính1',
     readSheetRows: async () => {
-      maybeFail('read');
+      await maybeFail('read');
       return sheet.rows.map((r) => [...r]);
     },
-    readHeaderFormulas: async () => [...sheet.headerFormulas],
+    readHeaderFormulas: async () => {
+      await maybeFail('formulas');
+      return [...sheet.headerFormulas];
+    },
     batchUpdateCells: async (updates) => {
-      maybeFail('batchUpdate');
+      await maybeFail('batchUpdate');
       sheet.updates.push(...updates);
       for (const u of updates) {
         const m = u.range.match(/!([A-Z]+)(\d+)$/);
@@ -340,12 +347,12 @@ function fakeSheet(rows, headerFormulas = []) {
       }
     },
     appendSheetRows: async (newRows) => {
-      maybeFail('append');
+      await maybeFail('append');
       sheet.appends.push(...newRows);
       sheet.rows.push(...newRows.map((r) => [...r]));
     },
     deleteSheetRows: async (rowNums) => {
-      maybeFail('delete');
+      await maybeFail('delete');
       sheet.deletedRows.push(...rowNums);
       for (const rn of rowNums) {
         if (rn >= 2 && rn <= sheet.rows.length) {
@@ -735,7 +742,7 @@ test('delete: deleting multiple ideas and batch row deletion preserve row 1 and 
     ['ROW-3', 'B'],
     ['ROW-4', 'C'],
   ]);
-  await deleteSheetRows([0, 1, 2, 4, 2]);
+  assert.equal(await deleteSheetRows(async () => [0, 1, 2, 4, 2]), 2);
   assert.deepEqual(batchSheet.deletedRows, [4, 2]);
   assert.deepEqual(batchSheet.rows, [
     ['Mã ý tưởng', 'Họ và tên'],
@@ -779,4 +786,391 @@ test('formula protection: array-formula columns in row 1 (like Phân loại lao 
   assert.equal(sheet.appends[0][0], 'FM-2');
   assert.equal(sheet.appends[0][1], 'mới 2');
   assert.equal(sheet.appends[0][2], null);
+});
+
+// ---------- Xoá dòng an toàn, lệnh xoá bền vững, cột công thức, webhook ----------
+
+const pendingDeletes = () => mongoose.connection.collection('sheetpendingdeletes');
+
+test('delete: row numbers are re-read right before deleting, so a row inserted on the sheet meanwhile never causes a wrong delete', async () => {
+  const blocker = await makeIdea('STALE-BLOCK', { note: 'cũ' });
+  const fresh = await makeIdea('STALE-NEW');
+  const gone = await makeIdea('STALE-DEL');
+  const sheet = fakeSheet([
+    ['Mã ý tưởng', 'Ghi chú'],
+    ['STALE-A', 'giữ lại'],
+    ['STALE-DEL', 'bị xoá trên web'],
+    ['STALE-BLOCK', 'cũ'],
+  ]);
+  const admin = await login('admin');
+
+  // Hold the first sync so the next push and the delete land in the same sync
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  sheet.hooks.read = async () => { delete sheet.hooks.read; await gate; };
+  await request(`/api/ideas/${blocker._id}`, adminHeaders(admin, { method: 'PUT', body: { note: 'mới' } }));
+  await request(`/api/ideas/${fresh._id}`, adminHeaders(admin, { method: 'PUT', body: { note: 'dòng mới' } }));
+  await request(`/api/ideas/${gone._id}`, adminHeaders(admin, { method: 'DELETE' }));
+  // While the server appends the new row, someone inserts a row at the top of the sheet
+  sheet.hooks.append = (s) => { delete s.hooks.append; s.rows.splice(1, 0, ['STALE-INSERTED', 'chèn tay']); };
+  release();
+  await waitForPushQueueIdle();
+
+  assert.deepEqual(sheet.rows.map((r) => r[0]), ['Mã ý tưởng', 'STALE-INSERTED', 'STALE-A', 'STALE-BLOCK', 'STALE-NEW']);
+});
+
+test('delete: when Google answers 429, row numbers are re-read before the retry instead of reusing stale ones', async () => {
+  const idea = await makeIdea('RETRYDEL-B');
+  const sheet = fakeSheet([
+    ['Mã ý tưởng', 'Ghi chú'],
+    ['RETRYDEL-A', 'a'],
+    ['RETRYDEL-B', 'bị xoá trên web'],
+    ['RETRYDEL-C', 'c'],
+    ['RETRYDEL-D', 'd'],
+  ]);
+  sheet.failNext('delete', httpError(429));
+  // Someone sorts the sheet Z -> A between the rejected attempt and the retry
+  sheet.hooks.delete = (s) => {
+    delete s.hooks.delete;
+    const body = s.rows.slice(1).sort((a, b) => b[0].localeCompare(a[0]));
+    s.rows.splice(1, s.rows.length - 1, ...body);
+  };
+  const admin = await login('admin');
+  await request(`/api/ideas/${idea._id}`, adminHeaders(admin, { method: 'DELETE' }));
+  await waitForPushQueueIdle();
+  assert.deepEqual(sheet.rows.map((r) => r[0]), ['Mã ý tưởng', 'RETRYDEL-D', 'RETRYDEL-C', 'RETRYDEL-A']);
+});
+
+test('delete: a failed row deletion is stored in the database and retried by the next sync', async () => {
+  const gone = await makeIdea('PERSIST-DEL');
+  const other = await makeIdea('PERSIST-OTHER', { note: 'cũ' });
+  const sheet = fakeSheet([
+    ['Mã ý tưởng', 'Ghi chú'],
+    ['PERSIST-DEL', 'x'],
+    ['PERSIST-OTHER', 'cũ'],
+  ]);
+  const admin = await login('admin');
+
+  sheet.failNext('read', httpError(403));
+  await request(`/api/ideas/${gone._id}`, adminHeaders(admin, { method: 'DELETE' }));
+  await waitForPushQueueIdle();
+  assert.equal(sheet.calls.delete, 0);
+  assert.equal(await pendingDeletes().countDocuments({ ideaCode: 'PERSIST-DEL' }), 1);
+  let status = await (await request('/api/sync/status', { cookie: admin.cookie })).json();
+  assert.equal(status.pendingDeleteCount, 1);
+
+  // Any later web change triggers a sync, which also finishes the pending deletion
+  await request(`/api/ideas/${other._id}`, adminHeaders(admin, { method: 'PUT', body: { note: 'mới' } }));
+  await waitForPushQueueIdle();
+  assert.deepEqual(sheet.rows, [['Mã ý tưởng', 'Ghi chú'], ['PERSIST-OTHER', 'mới']]);
+  status = await (await request('/api/sync/status', { cookie: admin.cookie })).json();
+  assert.equal(status.pendingDeleteCount, 0);
+  assert.equal(status.runtime.lastPushError, undefined);
+});
+
+test('delete: push-all removes rows of ideas deleted before a server restart, and a failing delete does not block other pushes', async () => {
+  await makeIdea('RESTART-KEEP', { note: 'web' });
+  const sheet = fakeSheet([
+    ['Mã ý tưởng', 'Ghi chú'],
+    ['RESTART-DEL', 'x'],
+    ['RESTART-KEEP', 'cũ'],
+  ]);
+  // Left in the database by an earlier server process that never got to delete the row
+  await pendingDeletes().insertOne({ ideaCode: 'RESTART-DEL', createdAt: new Date() });
+  const admin = await login('admin');
+  const res = await request('/api/sync/push-all-to-sheet', adminHeaders(admin, { method: 'POST' }));
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.equal((await res.json()).result.deletedRows, 1);
+  assert.deepEqual(sheet.rows, [['Mã ý tưởng', 'Ghi chú'], ['RESTART-KEEP', 'web']]);
+  assert.equal(await pendingDeletes().countDocuments(), 0);
+
+  // A delete that keeps failing must not stop normal edits from reaching the sheet
+  await pendingDeletes().insertOne({ ideaCode: 'RESTART-KEEP-GONE', createdAt: new Date() });
+  sheet.rows.push(['RESTART-KEEP-GONE', 'y']);
+  sheet.failNext('delete', httpError(403));
+  const keep = await Idea.findOne({ ideaCode: 'RESTART-KEEP' });
+  await request(`/api/ideas/${keep._id}`, adminHeaders(admin, { method: 'PUT', body: { note: 'sửa tiếp' } }));
+  await waitForPushQueueIdle();
+  assert.equal(sheet.rows[1][1], 'sửa tiếp');
+  assert.equal((await Idea.findById(keep._id).lean()).sheetPushPendingAt, undefined);
+  assert.equal(await pendingDeletes().countDocuments({ ideaCode: 'RESTART-KEEP-GONE' }), 1);
+});
+
+test('delete: the tab id is looked up on every delete, so renaming tabs never deletes rows in the wrong tab', async () => {
+  const axios = require('axios');
+  const { generateKeyPairSync } = require('node:crypto');
+  const { privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  const envKeys = ['GSHEET_SYNC_SPREADSHEET_ID', 'GSHEET_SYNC_SHEET_NAME', 'GSHEET_SERVICE_ACCOUNT_EMAIL', 'GSHEET_SERVICE_ACCOUNT_PRIVATE_KEY'];
+  const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+  const savedAxios = { get: axios.get, post: axios.post };
+  let tabs = [{ properties: { sheetId: 111, title: 'Data' } }];
+  const deletedInTab = [];
+  axios.get = async (url) => {
+    if (url.includes('fields=sheets')) return { data: { sheets: tabs } };
+    throw new Error('unexpected GET ' + url);
+  };
+  axios.post = async (url, body) => {
+    if (url.startsWith('https://oauth2.googleapis.com/token')) return { data: { access_token: 'test-token', expires_in: 3600 } };
+    if (url.endsWith(':batchUpdate')) {
+      deletedInTab.push(body.requests.map((r) => r.deleteDimension.range.sheetId));
+      return { data: {} };
+    }
+    throw new Error('unexpected POST ' + url);
+  };
+  Object.assign(process.env, {
+    GSHEET_SYNC_SPREADSHEET_ID: 'spreadsheet-for-test',
+    GSHEET_SYNC_SHEET_NAME: 'Data',
+    GSHEET_SERVICE_ACCOUNT_EMAIL: 'sa@test.iam.gserviceaccount.com',
+    GSHEET_SERVICE_ACCOUNT_PRIVATE_KEY: privateKey,
+  });
+  try {
+    await deleteSheetRows(async () => [5]);
+    // Admin renames the old tab and creates a new "Data" tab, without restarting the server
+    tabs = [{ properties: { sheetId: 111, title: 'Data_old' } }, { properties: { sheetId: 222, title: 'Data' } }];
+    await deleteSheetRows(async () => [5]);
+    assert.deepEqual(deletedInTab, [[111], [222]]);
+  } finally {
+    Object.assign(axios, savedAxios);
+    for (const k of envKeys) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+  }
+});
+
+test('formula protection: if row-1 formulas cannot be read, nothing is written to the sheet', async () => {
+  const idea = await makeIdea('FMERR-1', { note: 'cũ' });
+  const sheet = fakeSheet(
+    [['Mã ý tưởng', 'Ghi chú', 'Phân loại lao động'], ['FMERR-1', 'cũ', 'Lao động trực tiếp']],
+    ['Mã ý tưởng', 'Ghi chú', '=VSTACK("Phân loại lao động", ARRAYFORMULA(A2:A))']
+  );
+  sheet.failNext('formulas', httpError(403));
+  const admin = await login('admin');
+  await request(`/api/ideas/${idea._id}`, adminHeaders(admin, { method: 'PUT', body: { note: 'mới' } }));
+  await waitForPushQueueIdle();
+  assert.equal(sheet.calls.batchUpdate + sheet.calls.append, 0);
+  assert.ok((await Idea.findById(idea._id).lean()).sheetPushPendingAt);
+  const status = await (await request('/api/sync/status', { cookie: admin.cookie })).json();
+  assert.match(status.runtime.lastPushError, /403/);
+});
+
+test('webhook: requests with a wrong secret count against the rate limit too', async () => {
+  process.env.GSHEET_SYNC_SECRET = 'super-secret-sync-token';
+  const max = Number(process.env.GSHEET_SYNC_RATE_LIMIT_PER_MINUTE || 120);
+  let last;
+  for (let i = 0; i <= max; i += 1) {
+    last = await request('/api/sync/sheet-to-web', {
+      method: 'POST',
+      headers: { 'X-SYNC-SECRET': 'wrong-' + i },
+      body: { ideaCode: 'X', fields: {} },
+    });
+  }
+  assert.equal(last.status, 429);
+});
+
+test('QĐ-CT: dates shown as 6-Jan-2026 are accepted, and fillIfEmpty never overwrites a date the web already has', async () => {
+  process.env.GSHEET_SYNC_SECRET = 'super-secret-sync-token';
+  const hasDate = await makeIdea('QD-HAS', { signedDate: new Date('2026-01-05T00:00:00.000Z') });
+  const noDate = await makeIdea('QD-NONE');
+  const badDate = await makeIdea('QD-BAD');
+  const res = await request('/api/sync/sheet-to-web', {
+    method: 'POST',
+    headers: { 'X-SYNC-SECRET': 'super-secret-sync-token' },
+    body: {
+      rows: [
+        { ideaCode: 'QD-HAS', fields: { 'Ngày đăng FB': '6-Jan-2026' }, fillIfEmpty: { 'Ngày ký duyệt': '2026-12-12' } },
+        { ideaCode: 'QD-NONE', fields: {}, fillIfEmpty: { 'Ngày ký duyệt': '2026-12-12' } },
+        { ideaCode: 'QD-BAD', fields: { 'Ngày đăng FB': '31-Feb-2026' } },
+      ],
+    },
+  });
+  assert.equal(res.status, 200);
+  const { results } = await res.json();
+  assert.deepEqual(results.map((r) => r.warnings.length), [0, 0, 1]);
+
+  const has = await Idea.findById(hasDate._id).lean();
+  assert.equal(has.signedDate.toISOString().slice(0, 10), '2026-01-05');
+  assert.equal(has.fbPostedDate.toISOString().slice(0, 10), '2026-01-06');
+  assert.equal((await Idea.findById(noDate._id).lean()).signedDate.toISOString().slice(0, 10), '2026-12-12');
+  assert.equal((await Idea.findById(badDate._id).lean()).fbPostedDate, undefined);
+});
+
+// ---------- Apps Script chạy trong node:vm với Google Sheet giả ----------
+
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const vnDate = (ymd) => new Date(ymd + 'T00:00:00+07:00');
+const vnParts = (d) => new Date(d.getTime() + 7 * 3600 * 1000);
+
+/** One tab of a fake spreadsheet. Date cells display like Google Sheets' d-mmm-yyyy format. */
+function fakeTab(name, grid) {
+  const display = (v) => {
+    if (v instanceof Date) {
+      const p = vnParts(v);
+      return `${p.getUTCDate()}-${MONTH_ABBR[p.getUTCMonth()]}-${p.getUTCFullYear()}`;
+    }
+    return String(v ?? '');
+  };
+  const tab = {
+    grid,
+    notes: {},
+    writes: [],
+    reads: 0,
+    getName: () => name,
+    getLastColumn: () => grid[0].length,
+    getLastRow: () => grid.length,
+    getRange: (row, col, numRows = 1, numCols = 1) => {
+      const cells = () => {
+        tab.reads += 1;
+        return grid.slice(row - 1, row - 1 + numRows).map((r) => {
+          const out = [];
+          for (let c = col; c < col + numCols; c += 1) out.push(r[c - 1] ?? '');
+          return out;
+        });
+      };
+      return {
+        getValues: cells,
+        getDisplayValues: () => cells().map((r) => r.map(display)),
+        getValue: () => cells()[0][0],
+        getDisplayValue: () => display(cells()[0][0]),
+        setValue: (v) => { tab.writes.push({ row, col, v }); grid[row - 1][col - 1] = v; },
+        getNote: () => tab.notes[`${row}:${col}`] || '',
+        setNote: (n) => { tab.notes[`${row}:${col}`] = n; },
+      };
+    },
+  };
+  return tab;
+}
+
+async function appsScriptVariants() {
+  const admin = await login('admin');
+  const status = await (await request('/api/sync/status', { cookie: admin.cookie })).json();
+  const fileScript = await fs.readFile(path.join(__dirname, '../scripts/googleAppsScriptTwoWaySync.gs'), 'utf8');
+  return [['template', status.appsScriptCode], ['file', fileScript]];
+}
+
+/** Runs onEditSync for an edit of the given block. respond(payload) builds the web's JSON answer. */
+function runOnEdit(code, tab, { row, col, numRows = 1, numCols = 1 }, respond = () => ({})) {
+  const sent = [];
+  const context = {
+    SpreadsheetApp: {
+      getActive: () => ({ getSpreadsheetTimeZone: () => 'Asia/Ho_Chi_Minh' }),
+      getActiveSpreadsheet: () => ({ getSheetByName: () => tab, getSpreadsheetTimeZone: () => 'Asia/Ho_Chi_Minh' }),
+    },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => 'x' }) },
+    Utilities: {
+      formatDate: (d, _tz, fmt) => {
+        assert.equal(fmt, 'yyyy-MM-dd');
+        return vnParts(d).toISOString().slice(0, 10);
+      },
+    },
+    UrlFetchApp: {
+      fetch: (_url, options) => {
+        const payload = JSON.parse(options.payload);
+        sent.push(payload);
+        const body = respond(payload);
+        return { getContentText: () => JSON.stringify(body), getResponseCode: () => 200 };
+      },
+    },
+    __event: {
+      range: {
+        getSheet: () => tab,
+        getRow: () => row,
+        getNumRows: () => numRows,
+        getColumn: () => col,
+        getNumColumns: () => numCols,
+      },
+      user: { getEmail: () => 'staff@example.test' },
+    },
+  };
+  require('node:vm').runInNewContext(code + '\nonEditSync(__event);', context);
+  return sent;
+}
+
+// Một cột đã được chèn thêm ở đầu: các cột không còn ở vị trí B, L, Q, U, V
+const QDCT_HEADER = ['Cột chèn thêm', 'STT', 'Mã ý tưởng', 'Họ và tên', 'Tình trạng', 'Tình trạng đăng bài', 'Ngày Ký thưởng', 'Ngày Đăng bài'];
+const todayVn = () => vnParts(new Date()).toISOString().slice(0, 10);
+
+test('QĐ-CT Apps Script: columns are found by header name, and editing the sign-date column sends its real date', async () => {
+  for (const [label, code] of await appsScriptVariants()) {
+    const tab = fakeTab('QĐ-CT', [QDCT_HEADER, ['', '1', 'QD-1', 'A', 'Đã ký', 'Chưa đăng', vnDate('2026-01-05'), '']]);
+    const sent = runOnEdit(code, tab, { row: 2, col: 7 });
+    assert.deepEqual(sent[0].rows, [{ ideaCode: 'QD-1', fields: { 'Ngày ký duyệt': '2026-01-05' } }], label);
+  }
+});
+
+test('QĐ-CT Apps Script: pasting over the status columns keeps real dates; today is only a fallback for an empty web date', async () => {
+  for (const [label, code] of await appsScriptVariants()) {
+    const tab = fakeTab('QĐ-CT', [
+      QDCT_HEADER,
+      ['', '1', 'QD-1', 'A', 'Đã ký', 'Đã đăng', vnDate('2026-01-05'), vnDate('2026-01-06')],
+      ['', '2', 'QD-2', 'B', 'Đã ký', 'Đã đăng', '', ''],
+    ]);
+    // A paste covering "Họ và tên", "Tình trạng" and "Tình trạng đăng bài" but not the date columns
+    const sent = runOnEdit(code, tab, { row: 2, col: 4, numRows: 2, numCols: 3 });
+    assert.deepEqual(sent[0].rows, [
+      { ideaCode: 'QD-1', fields: { 'Ngày ký duyệt': '2026-01-05', 'Đã đăng FB': 'Đã đăng', 'Ngày đăng FB': '2026-01-06' } },
+      { ideaCode: 'QD-2', fields: { 'Đã đăng FB': 'Đã đăng' }, fillIfEmpty: { 'Ngày ký duyệt': todayVn(), 'Ngày đăng FB': todayVn() } },
+    ], label);
+    assert.ok(tab.reads <= 3, `${label}: ${tab.reads} reads`);
+  }
+});
+
+test('QĐ-CT Apps Script: results go to a "Trạng thái đồng bộ" column if there is one, otherwise failures become a note that never replaces a user note', async () => {
+  const respond = (payload) => ({
+    results: payload.rows.map((r) => (r.ideaCode === 'QD-2'
+      ? { ideaCode: r.ideaCode, status: 'updated', warnings: [], message: '✓ Đã đồng bộ (1 trường)' }
+      : { ideaCode: r.ideaCode, status: 'not_found', warnings: [], message: `Không tìm thấy ý tưởng mã ${r.ideaCode} trên Web` })),
+  });
+  for (const [label, code] of await appsScriptVariants()) {
+    const rows = () => [
+      ['', '1', 'QD-1', 'A', '', '', vnDate('2026-01-05'), ''],
+      ['', '2', 'QD-2', 'B', '', '', vnDate('2026-01-05'), ''],
+      ['', '3', 'QD-3', 'C', '', '', vnDate('2026-01-05'), ''],
+    ];
+    const tab = fakeTab('QĐ-CT', [QDCT_HEADER, ...rows()]);
+    tab.notes['3:3'] = '[Đồng bộ Web] lỗi lần trước';
+    tab.notes['4:3'] = 'ghi chú của người dùng';
+    runOnEdit(code, tab, { row: 2, col: 7, numRows: 3 }, respond);
+    assert.match(tab.notes['2:3'], /^\[Đồng bộ Web\] Không tìm thấy ý tưởng mã QD-1/, label);
+    assert.equal(tab.notes['3:3'], '', label);
+    assert.equal(tab.notes['4:3'], 'ghi chú của người dùng', label);
+
+    const withStatus = fakeTab('QĐ-CT', [[...QDCT_HEADER, 'Trạng thái đồng bộ'], ...rows().map((r) => [...r, ''])]);
+    runOnEdit(code, withStatus, { row: 2, col: 7, numRows: 3 }, respond);
+    assert.deepEqual(withStatus.grid.slice(1).map((r) => r[8]), [
+      'Không tìm thấy ý tưởng mã QD-1 trên Web',
+      '✓ Đã đồng bộ (1 trường)',
+      'Không tìm thấy ý tưởng mã QD-3 trên Web',
+    ], label);
+    assert.deepEqual(withStatus.notes, {}, label);
+  }
+});
+
+test('QĐ-CT Apps Script: a missing header column stops the sync with a clear error instead of reading the wrong column', async () => {
+  for (const [label, code] of await appsScriptVariants()) {
+    const header = QDCT_HEADER.map((h) => (h === 'Ngày Đăng bài' ? 'Ngày đăng (đổi tên)' : h));
+    const tab = fakeTab('QĐ-CT', [header, ['', '1', 'QD-1', 'A', 'Đã ký', '', vnDate('2026-01-05'), '']]);
+    let sent = [];
+    assert.throws(() => { sent = runOnEdit(code, tab, { row: 2, col: 7 }); }, /Ngày Đăng bài/, label);
+    assert.equal(sent.length, 0, label);
+  }
+});
+
+test('Data tab Apps Script: a large paste is read in one block and sent in chunks of 50 rows', async () => {
+  for (const [label, code] of await appsScriptVariants()) {
+    const grid = [['Mã ý tưởng', 'Họ và tên', 'Ghi chú', 'Trạng thái đồng bộ']];
+    for (let i = 0; i < 60; i += 1) grid.push(['PASTE-' + i, 'Người ' + i, 'ghi chú ' + i, '']);
+    const tab = fakeTab('Data', grid);
+    const sent = runOnEdit(code, tab, { row: 2, col: 2, numRows: 60, numCols: 2 }, (payload) => ({
+      results: payload.rows.map((r) => ({ ideaCode: r.ideaCode, status: 'unchanged', warnings: [], message: 'Không có thay đổi' })),
+    }));
+    assert.deepEqual(sent.map((p) => p.rows.length), [50, 10], label);
+    assert.deepEqual(sent[0].rows[0], { ideaCode: 'PASTE-0', fields: { 'Họ và tên': 'Người 0', 'Ghi chú': 'ghi chú 0' } }, label);
+    assert.ok(tab.reads <= 3, `${label}: ${tab.reads} reads`);
+    assert.equal(tab.grid[60][3], 'Không có thay đổi', label);
+  }
 });

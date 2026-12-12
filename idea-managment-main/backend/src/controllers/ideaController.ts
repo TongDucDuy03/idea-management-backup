@@ -862,7 +862,7 @@ export const deleteIdea = async (req: AuthRequest, res: Response) => {
 
     const snapshot = sanitizeIdeaSnapshot(idea);
     await Idea.findByIdAndDelete(req.params.id);
-    enqueueIdeaDeletionOnSheet(idea.ideaCode);
+    await enqueueIdeaDeletionOnSheet(idea.ideaCode);
 
     await recordIdeaHistory({
       ideaId: idea._id,

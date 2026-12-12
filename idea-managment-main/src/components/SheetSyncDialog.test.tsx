@@ -87,3 +87,9 @@ test('warns the admin about web changes that have not reached the sheet', async 
   render(<SheetSyncDialog open onClose={() => {}} />);
   expect(await screen.findByText(/4 ý tưởng/)).toBeInTheDocument();
 });
+
+test('warns the admin about ideas deleted on the web whose sheet rows are not deleted yet', async () => {
+  (api.get as jest.Mock).mockResolvedValue({ data: status({ pendingDeleteCount: 2 }) });
+  render(<SheetSyncDialog open onClose={() => {}} />);
+  expect(await screen.findByText(/2 ý tưởng đã xoá trên Web/)).toBeInTheDocument();
+});
