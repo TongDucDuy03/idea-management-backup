@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import path from 'path';
 import fs from 'fs/promises';
 import Idea from '../models/Idea';
@@ -60,15 +61,14 @@ export async function saveBase64ToFile(
   ensureUploadDirExists(uploadDir);
 
   const safeCode = (ideaCode || 'unknown').replace(/[^a-zA-Z0-9-_]/g, '_');
-  const ts = Date.now();
-  const fileName = `${safeCode}-${kind}-${ts}${parsed.ext}`;
+  const fileName = `${safeCode}-${kind}-${randomUUID()}${parsed.ext}`;
   const filePath = path.join(uploadDir, fileName);
   console.log('[UPLOAD]', {
     env: process.env.NODE_ENV,
     dir: uploadDir,
     file: fileName,
   });
-  await fs.writeFile(filePath, parsed.buffer);
+  await fs.writeFile(filePath, parsed.buffer, { flag: 'wx' });
 
   return `/uploads/${fileName}`;
 }

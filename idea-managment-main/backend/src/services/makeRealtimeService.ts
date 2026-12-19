@@ -8,6 +8,7 @@ export interface RealtimeQueryParams {
   from?: Date;
   to?: Date;
   since?: Date;
+  after?: string;
   limit: number;
   status?: string;
   department?: string;
@@ -21,6 +22,40 @@ export interface RealtimeQueryParams {
 export interface RealtimeResult {
   data: any[];
   cursor?: string;
+  nextCursor?: string;
+}
+
+export class InvalidRealtimeCursor extends Error {
+  constructor() { super('invalid_after'); }
+}
+
+/** Keep the legacy ISO cursor, plus an exact position when multiple rows share a timestamp. */
+function pagePosition(date: Date, id: unknown) {
+  return { cursor: date.toISOString(), nextCursor: `${date.getTime()}.${id}` };
+}
+
+function timeQuery(field: 'submissionDate' | 'createdAt', { from, to, since, after }: RealtimeQueryParams) {
+  const query: Record<string, any> = {};
+  const bounds: Record<string, Date> = {};
+  if (to) bounds.$lte = to;
+  if (after !== undefined) {
+    const match = /^(-?\d{1,16})\.([a-f\d]{24})$/i.exec(after);
+    if (!match) throw new InvalidRealtimeCursor();
+    const time = new Date(Number(match[1]));
+    if (Number.isNaN(time.getTime())) throw new InvalidRealtimeCursor();
+    query.$or = [
+      { [field]: { $gt: time } },
+      { [field]: time, _id: { $gt: match[2] } },
+    ];
+    if (from) bounds.$gte = from;
+  } else if (since) {
+    // Keep the legacy inclusive timestamp contract; use after for exact continuation.
+    bounds.$gte = since;
+  } else if (from) {
+    bounds.$gte = from;
+  }
+  if (Object.keys(bounds).length) query[field] = bounds;
+  return query;
 }
 
 const buildImageUrl = (rawPath: string | undefined, assetBaseUrl: string): string | null => {
@@ -51,22 +86,8 @@ export const fetchRealtimeData = async (
 };
 
 const fetchIdeas = async (params: RealtimeQueryParams): Promise<RealtimeResult> => {
-  const { from, to, since, limit, status, department } = params;
-
-  const timeFilter: any = {};
-  const cursorDate = since || from;
-
-  if (cursorDate) {
-    timeFilter.$gte = cursorDate;
-  }
-  if (to) {
-    timeFilter.$lte = to;
-  }
-
-  const query: any = {};
-  if (Object.keys(timeFilter).length > 0) {
-    query.submissionDate = timeFilter;
-  }
+  const { limit, status, department } = params;
+  const query = timeQuery('submissionDate', params);
 
   if (status) {
     query.status = status;
@@ -77,12 +98,11 @@ const fetchIdeas = async (params: RealtimeQueryParams): Promise<RealtimeResult> 
   }
 
   const ideas: IIdea[] = await Idea.find(query)
-    .sort({ submissionDate: 1 })
+    .sort({ submissionDate: 1, _id: 1 })
     .limit(limit)
     .lean();
 
-  const cursor =
-    ideas.length > 0 ? new Date(ideas[ideas.length - 1].submissionDate).toISOString() : undefined;
+  const last = ideas[ideas.length - 1];
 
   const includeBase64 = params.includeBase64 === true;
   const assetBaseUrl = params.baseUrl;
@@ -114,43 +134,23 @@ const fetchIdeas = async (params: RealtimeQueryParams): Promise<RealtimeResult> 
 
   return {
     data,
-    cursor,
+    ...(last ? pagePosition(last.submissionDate, last._id) : {}),
   };
 };
 
 const fetchImportSessions = async (
   params: RealtimeQueryParams
 ): Promise<RealtimeResult> => {
-  const { from, to, since, limit } = params;
-
-  const timeFilter: any = {};
-  const cursorDate = since || from;
-
-  if (cursorDate) {
-    timeFilter.$gte = cursorDate;
-  }
-  if (to) {
-    timeFilter.$lte = to;
-  }
-
-  const query: any = {};
-  if (Object.keys(timeFilter).length > 0) {
-    query.createdAt = timeFilter;
-  }
-
-  const sessions: IImportSession[] = await ImportSession.find(query)
-    .sort({ createdAt: 1 })
-    .limit(limit)
+  const sessions: IImportSession[] = await ImportSession.find(timeQuery('createdAt', params))
+    .sort({ createdAt: 1, _id: 1 })
+    .limit(params.limit)
     .lean();
 
-  const cursor =
-    sessions.length > 0
-      ? new Date(sessions[sessions.length - 1].createdAt).toISOString()
-      : undefined;
+  const last = sessions[sessions.length - 1];
 
   return {
     data: sessions,
-    cursor,
+    ...(last ? pagePosition(last.createdAt, last._id) : {}),
   };
 };
 

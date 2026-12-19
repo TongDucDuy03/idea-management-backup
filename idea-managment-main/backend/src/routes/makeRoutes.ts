@@ -1,7 +1,7 @@
 import { assetBaseUrl as configuredAssetBaseUrl } from '../config/security';
 import express from 'express';
 import { makeAuth, makeRateLimit } from '../middleware/makeAuth';
-import { fetchRealtimeData, RealtimeSource } from '../services/makeRealtimeService';
+import { fetchRealtimeData, InvalidRealtimeCursor, RealtimeSource } from '../services/makeRealtimeService';
 
 const router = express.Router();
 
@@ -14,17 +14,20 @@ router.get('/realtime', makeAuth, makeRateLimit, async (req, res) => {
       from,
       to,
       since,
+      after,
       limit,
       status,
       department,
       source,
     } = req.query;
 
+    if (after !== undefined && typeof after !== 'string') throw new InvalidRealtimeCursor();
+
     // Validate and parse limit
     let parsedLimit = DEFAULT_LIMIT;
     if (typeof limit === 'string') {
       const n = Number(limit);
-      if (!Number.isFinite(n) || n <= 0) {
+      if (!Number.isSafeInteger(n) || n <= 0) {
         return res.status(400).json({
           success: false,
           error: 'invalid_limit',
@@ -69,6 +72,7 @@ router.get('/realtime', makeAuth, makeRateLimit, async (req, res) => {
       from: fromDate,
       to: toDate,
       since: sinceDate,
+      after,
       limit: parsedLimit,
       status: typeof status === 'string' ? status : undefined,
       department: typeof department === 'string' ? department : undefined,
@@ -82,9 +86,13 @@ router.get('/realtime', makeAuth, makeRateLimit, async (req, res) => {
       server_time: new Date().toISOString(),
       data: result.data,
       cursor: result.cursor,
+      nextCursor: result.nextCursor,
       next_poll_after_seconds: Number(process.env.MAKE_NEXT_POLL_SECONDS || 10),
     });
   } catch (error) {
+    if (error instanceof InvalidRealtimeCursor) {
+      return res.status(400).json({ success: false, error: error.message });
+    }
     console.error('[MAKE REALTIME] Error:', error);
     return res.status(500).json({
       success: false,

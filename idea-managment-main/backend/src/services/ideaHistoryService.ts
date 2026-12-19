@@ -1,3 +1,4 @@
+import { vietnamDay } from './ideaIntegrity';
 import mongoose from 'mongoose';
 import IdeaHistory, {
   IIdeaHistoryActor,
@@ -80,18 +81,15 @@ const DATE_FIELDS = new Set([
 
 const NUMBER_FIELDS = new Set(['benefitValue', 'rewardAmount']);
 
-function toDateOnly(value: unknown): string | null {
-  if (value === null || value === undefined || value === '') return null;
-  const date = value instanceof Date ? value : new Date(String(value));
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toISOString().slice(0, 10);
-}
-
 function normalizeValue(field: string, value: unknown): any {
   if (value === null || value === undefined) return null;
 
   if (DATE_FIELDS.has(field)) {
-    return toDateOnly(value);
+    if (field === 'rewardApprovalDate' || field === 'submissionDate') {
+      const date = value instanceof Date ? value : new Date(String(value));
+      return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+    }
+    return vietnamDay(value);
   }
 
   if (field === 'rewardStatuses') {

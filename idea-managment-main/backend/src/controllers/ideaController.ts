@@ -1,3 +1,4 @@
+import { versionFilter, hasRewardConflict, isValidVnd, vietnamDay } from '../services/ideaIntegrity';
 import { assetBaseUrl as configuredAssetBaseUrl } from '../config/security';
 import { AuthRequest } from '../middleware/auth';
 import { Request, Response } from 'express';
@@ -22,6 +23,7 @@ import {
 } from '../services/ideaHistoryService';
 import { buildRaceDataPayload, fetchRaceDataFromGoogleSheet } from '../services/raceDataService';
 import { getRaceConfig } from '../services/raceConfigService';
+import { readIdeaCursorPage } from '../services/ideaCursorPage';
 import { enqueueIdeaDeletionOnSheet, enqueueIdeaPushToSheet } from '../services/sheetSyncService';
 
 /**
@@ -162,7 +164,45 @@ function transformIdeaWithImageUrls(idea: any, baseUrl: string): any {
   return result;
 }
 
+function validateIdeaFields(fields: Record<string, any>, creating = false): string | null {
+  for (const key of ['department', 'idea']) {
+    if ((creating || key in fields) && (typeof fields[key] !== 'string' || !fields[key].trim())) {
+      return 'Vui lòng nhập phòng ban và nội dung ý tưởng';
+    }
+  }
+  for (const key of ['rewardAmount', 'benefitValue']) {
+    if (!(key in fields)) continue;
+    const raw = fields[key];
+    const amount = typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw) : raw;
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0 ||
+        (key === 'rewardAmount' && !isValidVnd(amount))) return 'Giá trị tiền không hợp lệ';
+    fields[key] = amount;
+  }
+  if ('rewardStatuses' in fields && (!Array.isArray(fields.rewardStatuses) || hasRewardConflict(fields.rewardStatuses))) {
+    return 'Tình trạng khen thưởng không hợp lệ hoặc mâu thuẫn';
+  }
+  for (const key of ['signedDate', 'fbPostedDate', 'expectedCompletionDate']) {
+    if (fields[key] == null || fields[key] === '') continue;
+    const day = vietnamDay(fields[key]);
+    const prefix = /^(\d{4}-\d{2}-\d{2})(?:T|$)/.exec(String(fields[key]));
+    if (!day || !prefix || vietnamDay(prefix[1]) !== prefix[1]) return 'Ngày không hợp lệ';
+    fields[key] = day;
+  }
+  return null;
+}
+
+const EDIT_CONFLICT = 'Ý tưởng đã được cập nhật. Hãy tải lại dữ liệu trước khi chỉnh sửa tiếp.';
+
+async function discardUploads(files: string[]) {
+  await Promise.all(files.map(async file => {
+    try { await fs.unlink(path.join(resolveUploadDir(), path.basename(file))); }
+    catch (error: any) { if (error.code !== 'ENOENT') console.error('[IDEA] Không thể dọn ảnh:', error.code); }
+  }));
+}
+
 export const createIdea = async (req: AuthRequest, res: Response) => {
+  const createdFiles: string[] = [];
+  let persisted = false;
   try {
     if (!req.user) {
       const body = req.body || {};
@@ -176,11 +216,10 @@ export const createIdea = async (req: AuthRequest, res: Response) => {
         }
         safe[field] = value;
       }
-      if (!safe.department?.trim() || !safe.idea?.trim()) {
-        return res.status(400).json({ message: 'Vui lòng nhập phòng ban và nội dung ý tưởng' });
-      }
       req.body = safe;
     }
+    const validation = validateIdeaFields(req.body, true);
+    if (validation) return res.status(400).json({ message: validation });
     for (const field of ['beforeImage', 'afterImage']) {
       const image = req.body[field];
       if (image && ((!req.user && !isBase64DataUrl(image)) || (isBase64DataUrl(image) && !parseDataUrl(image)))) {
@@ -214,23 +253,6 @@ export const createIdea = async (req: AuthRequest, res: Response) => {
     const ideaStatus = status && Object.values(IdeaStatus).includes(status)
       ? status
       : IdeaStatus.DE_NGHI_MOI;
-
-    let beforeImagePath: string | undefined;
-    let afterImagePath: string | undefined;
-    if (isBase64DataUrl(beforeImage)) {
-      try {
-        beforeImagePath = await saveBase64ToFile(beforeImage, ideaCode, 'before');
-      } catch (e) {
-        console.error('Failed to save beforeImage:', e);
-      }
-    }
-    if (isBase64DataUrl(afterImage)) {
-      try {
-        afterImagePath = await saveBase64ToFile(afterImage, ideaCode, 'after');
-      } catch (e) {
-        console.error('Failed to save afterImage:', e);
-      }
-    }
 
     let adminExtras: Record<string, any> = {};
     if (req.user) {
@@ -278,15 +300,28 @@ export const createIdea = async (req: AuthRequest, res: Response) => {
       expectedCompletionDate: expectedCompletionDate ? new Date(expectedCompletionDate) : undefined,
       netReserveStatus,
       reasonNote,
-      // Không lưu trữ chuỗi base64 nhiều MB vào DB (chỉ lưu URL nếu là link ngoài)
+      // Validate before creating files. A partial upload must not create a receipt.
       beforeImage: isBase64DataUrl(beforeImage) ? undefined : (beforeImage || undefined),
       afterImage: isBase64DataUrl(afterImage) ? undefined : (afterImage || undefined),
-      // Lưu đường dẫn file trên server
-      beforeImagePath: beforeImagePath || undefined,
-      afterImagePath: afterImagePath || undefined,
     });
-
-    const savedIdea = await newIdea.save();
+    await newIdea.validate();
+    for (const [kind, image] of [['before', beforeImage], ['after', afterImage]] as const) {
+      if (!isBase64DataUrl(image)) continue;
+      const uploaded = await saveBase64ToFile(image, ideaCode, kind);
+      createdFiles.push(uploaded);
+      newIdea.set(kind + 'ImagePath', uploaded);
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await newIdea.save();
+        break;
+      } catch (error: any) {
+        if (attempt >= 2 || error.code !== 11000 || !error.keyPattern?.ideaCode) throw error;
+        newIdea.ideaCode = generateIdeaCode();
+      }
+    }
+    persisted = true;
+    const savedIdea = newIdea;
 
     const actor = buildActorFromRequest(req, {
       username: savedIdea.fullName?.trim() || 'Người nộp (công khai)',
@@ -315,8 +350,10 @@ export const createIdea = async (req: AuthRequest, res: Response) => {
     res.status(201).json(req.user ? transformed : { ideaCode: savedIdea.ideaCode, status: savedIdea.status, submissionDate: savedIdea.submissionDate });
   } catch (error: any) {
     if (error?.name === 'ValidationError' || error?.name === 'CastError') return res.status(400).json({ message: 'Dữ liệu không hợp lệ' });
-    console.error('[IDEA] Error creating idea:', error);
+    console.error('[IDEA] Error creating idea:', error?.name, error?.code);
     res.status(500).json({ message: 'Không thể tạo ý tưởng' });
+  } finally {
+    if (!persisted) await discardUploads(createdFiles);
   }
 };
 
@@ -464,12 +501,22 @@ export const getAllIdeas = async (req: Request, res: Response) => {
       if (rewardDateTo) query.rewardApprovalDate.$lte = parseVnDayBound(rewardDateTo, true);
     }
 
+    if (req.query.cursor !== undefined) {
+      const batch = await readIdeaCursorPage(req.query.cursor, query);
+      if (!batch) return res.status(400).json({ message: 'Mốc phân trang không hợp lệ' });
+      const baseUrl = configuredAssetBaseUrl();
+      return res.json({
+        ...batch,
+        ideas: batch.ideas.map(idea => transformIdeaWithImageUrls(idea, baseUrl)),
+      });
+    }
+
     // Sắp xếp
     const sortField = typeof sortBy === 'string' && ['submissionDate', 'rewardApprovalDate', 'benefitValue', 'rewardAmount', 'createdAt'].includes(sortBy)
       ? sortBy
       : 'submissionDate';
     const sortDirection = sortOrder === 'asc' ? 1 : -1;
-    const sortOptions: any = { [sortField]: sortDirection };
+    const sortOptions: any = { [sortField]: sortDirection, _id: sortDirection };
 
     const total = await Idea.countDocuments(query);
 
@@ -510,14 +557,17 @@ export const getAllIdeas = async (req: Request, res: Response) => {
   }
 };
 
-export const getPublicIdeas = async (_req: Request, res: Response) => {
+export const getPublicIdeas = async (req: Request, res: Response) => {
   try {
-    const ideas = await Idea.find({})
-      // Public view shows progress only. Money (benefitValue, rewardAmount), internal notes,
-      // payment flags and private media are admin-only.
-      .select('ideaCode fullName department idea status implementationStatus implementationDepartment rewardStatuses rewardApprovalDate submissionDate expectedCompletionDate')
-      .sort({ submissionDate: -1 }).limit(1000).lean();
+    const fields = 'ideaCode fullName department idea status implementationStatus implementationDepartment rewardStatuses rewardApprovalDate submissionDate expectedCompletionDate';
     res.setHeader('Cache-Control', 'no-store');
+    if (req.query.cursor !== undefined) {
+      const batch = await readIdeaCursorPage(req.query.cursor, {}, fields);
+      if (!batch) return res.status(400).json({ message: 'Mốc phân trang không hợp lệ' });
+      return res.json(batch);
+    }
+    // Keep the original array response for existing clients without a cursor.
+    const ideas = await Idea.find({}).select(fields).sort({ submissionDate: -1, _id: -1 }).limit(1000).lean();
     return res.json(ideas);
   } catch (error) {
     console.error('[IDEA] Error fetching public ideas:', error);
@@ -595,15 +645,13 @@ export const updatePaymentStatus = async (req: AuthRequest, res: Response) => {
       updatePayload.updatedBy = actor.username;
     }
 
-    const updatedIdea = await Idea.findByIdAndUpdate(
-      id,
-      updatePayload,
+    const updatedIdea = await Idea.findOneAndUpdate(
+      { _id: id, ...versionFilter(existing.__v ?? 0) },
+      hasChanged ? { ...updatePayload, $inc: { __v: 1 } } : updatePayload,
       { new: true }
     );
 
-    if (!updatedIdea) {
-      return res.status(404).json({ message: 'Không tìm thấy ý tưởng' });
-    }
+    if (!updatedIdea) return res.status(409).json({ message: EDIT_CONFLICT });
 
     if (hasChanged) {
       await recordIdeaHistory({
@@ -657,7 +705,14 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
     };
 
     // Chỉ nhận các trường nằm trong whitelist (chống mass assignment)
+    const version = existing.__v ?? 0;
+    if (req.body?.__v !== undefined && req.body.__v !== version) {
+      return res.status(409).json({ message: EDIT_CONFLICT });
+    }
     const updateData: any = pickUpdatableFields(req.body || {});
+    if (!Object.keys(updateData).length) return res.json(transformIdeaWithImageUrls(existing, configuredAssetBaseUrl()));
+    const validation = validateIdeaFields(updateData);
+    if (validation) return res.status(400).json({ message: validation });
     if (Object.prototype.hasOwnProperty.call(updateData, 'laborType')) {
       updateData.laborType = normalizeLaborType(updateData.laborType);
     }
@@ -792,13 +847,14 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
       updateQuery.$unset = unsetFields;
     }
 
-    const idea = await Idea.findByIdAndUpdate(
-      req.params.id,
-      updateQuery,
+    const idea = await Idea.findOneAndUpdate(
+      { _id: req.params.id, ...versionFilter(version) },
+      { ...updateQuery, $inc: { __v: 1 } },
       { new: true, runValidators: true }
     );
     if (!idea) {
-      return res.status(404).json({ message: 'Không tìm thấy ý tưởng' });
+      await discardUploads(createdFiles);
+      return res.status(409).json({ message: EDIT_CONFLICT });
     }
 
     persisted = true;
@@ -823,7 +879,7 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
     res.json(transformed);
   } catch (error: any) {
     if (!persisted) {
-      await Promise.all(createdFiles.map(file => fs.unlink(path.join(resolveUploadDir(), path.basename(file))).catch(() => undefined)));
+      await discardUploads(createdFiles);
     }
     if (error?.name === 'ValidationError' || error?.name === 'CastError') {
       return res.status(400).json({ message: 'Dữ liệu cập nhật không hợp lệ. Vui lòng kiểm tra kiểu dữ liệu, ngày và trạng thái.' });
@@ -840,6 +896,9 @@ export const deleteIdea = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Không tìm thấy ý tưởng' });
     }
 
+    if (req.body?.__v !== undefined && req.body.__v !== (idea.__v ?? 0)) {
+      return res.status(409).json({ message: EDIT_CONFLICT });
+    }
     // Xóa file ảnh đính kèm trên ổ đĩa nếu có
     const uploadDir = resolveUploadDir();
     const deleteFileIfLocal = async (imagePath?: string) => {
@@ -855,13 +914,13 @@ export const deleteIdea = async (req: AuthRequest, res: Response) => {
       }
     };
 
+    const snapshot = sanitizeIdeaSnapshot(idea);
+    const removed = await Idea.findOneAndDelete({ _id: idea._id, ...versionFilter(idea.__v ?? 0) });
+    if (!removed) return res.status(409).json({ message: EDIT_CONFLICT });
     await Promise.all([
       deleteFileIfLocal(idea.beforeImagePath),
       deleteFileIfLocal(idea.afterImagePath),
     ]);
-
-    const snapshot = sanitizeIdeaSnapshot(idea);
-    await Idea.findByIdAndDelete(req.params.id);
     await enqueueIdeaDeletionOnSheet(idea.ideaCode);
 
     await recordIdeaHistory({

@@ -259,3 +259,69 @@ test('history endpoints require admin role and validate ObjectId', async () => {
   assert.equal(data.total, 0);
   assert.deepEqual(data.items, []);
 });
+
+test('admin validates content and money, rejects stale writes and tracks real approval time', async () => {
+  const admin = await login();
+  const create = body => request('/api/ideas/admin', { ...admin, method: 'POST', body: { department: 'QA', idea: 'Demo', ...body } });
+  for (const invalid of [{idea:'  '}, {department:' '}, {rewardAmount:-1}, {rewardAmount:0.5},
+    {rewardStatuses:['CHO_KHEN_THUONG_20', 'DA_KHEN_THUONG_20']}]) {
+    assert.equal((await create(invalid)).status, 400);
+  }
+  const original = await (await create({ rewardAmount:50000, signedDate:'2026-12-16T17:00:00.000Z',
+    rewardApprovalDate:'2026-12-17T01:00:00Z' })).json();
+  const edit = body => request('/api/ideas/'+original._id, { ...admin, method:'PUT', body });
+  assert.equal((await edit({ idea:' ' })).status, 400);
+  assert.equal((await edit({ rewardAmount:-10 })).status, 400);
+  const results = await Promise.all([80000,90000].map(rewardAmount => edit({__v:original.__v,rewardAmount})));
+  assert.deepEqual(results.map(r=>r.status).sort(), [200,409]);
+  assert.equal((await edit({__v:original.__v, note:'old', rewardAmount:50000})).status, 409);
+  const staleDelete = await request('/api/ideas/'+original._id,{...admin,method:'DELETE',body:{__v:0}});
+  assert.equal(staleDelete.status,409);
+  const saved = await Idea.findById(original._id);
+  assert.ok([80000,90000].includes(saved.rewardAmount));
+  const res = await edit({signedDate:'2026-12-17', rewardApprovalDate:'2026-12-17T03:00:00Z'});
+  assert.equal(res.status, 200);
+  const last = await IdeaHistory.findOne({ideaCode:original.ideaCode,action:'update'}).sort({_id:-1});
+  assert.deepEqual(last.changes.map(c=>c.field), ['rewardApprovalDate']);
+  assert.equal(last.changes[0].newValue, '2026-12-17T03:00:00.000Z');
+});
+
+test('storage failure rejects the idea instead of losing the attachment', async t => {
+  const storage = require('../dist/services/imageStorageService');
+  t.mock.method(storage,'saveBase64ToFile',async()=>{ throw new Error('simulated write failure'); });
+  const response=await request('/api/ideas',{method:'POST',body:{department:'QA',idea:'Test',beforeImage:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=='}});
+  assert.equal(response.status,500);
+  assert.equal(await Idea.countDocuments(),0);
+});
+
+test('Make continues past tied timestamps without repeating a page', async () => {
+  const {fetchRealtimeData}=require('../dist/services/makeRealtimeService');
+  const date = new Date('2026-12-01T00:00:00Z');
+  for(const [i,ideaCode] of ['A','B','C'].entries()) {
+    await Idea.create({department:'QA',ideaCode,idea:'Demo',submissionDate:new Date(+date+(i===2?1000:0))});
+  }
+  const page=options=>fetchRealtimeData({source:'ideas',limit:1,baseUrl:'',...options});
+  const first=await page({});
+  const second=await page({after:first.nextCursor});
+  const third=await page({after:second.nextCursor});
+  assert.deepEqual([first,second,third].map(p=>p.data[0].ideaCode),['A','B','C']);
+  assert.equal((await page({since:new Date(first.cursor)})).data[0].ideaCode,'A');
+  assert.equal((await page({after:third.nextCursor})).data.length,0);
+});
+
+test('a no-op save does not invalidate another editor; impossible ISO dates are rejected', async () => {
+  const admin = await login();
+  const original = await Idea.create({ideaCode:'VERSION', department:'QA', idea:'Keep'});
+  const update = body => request('/api/ideas/' + original._id,{...admin,method:'PUT',body});
+  const saved = await update({__v:0});
+  assert.equal((await saved.json()).__v,0);
+  assert.equal((await update({signedDate:'2026-02-31T00:00:00Z'})).status,400);
+});
+
+test('concurrent image writes in the same millisecond use distinct files', async t => {
+  const {saveBase64ToFile}=require('../dist/services/imageStorageService');
+  t.mock.method(Date,'now',()=>123456789);
+  const save = () => saveBase64ToFile('data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==','SAME','before');
+  const [a,b]=await Promise.all([save(),save()]);
+  assert.notEqual(a,b);
+});

@@ -460,3 +460,27 @@ test('public race-data endpoint parses Google Sheet CSV with caching and manual 
     await new Promise((resolve) => sheetServer.close(resolve));
   }
 });
+
+test('public view and lookup return only their intended fields even when optional progress fields exist', async () => {
+  const item = await idea();
+  await Idea.updateOne({ _id: item._id }, { $set: {
+    implementationStatus: 'Đang triển khai', implementationDepartment: 'QA',
+    rewardApprovalDate: new Date(), expectedCompletionDate: new Date(),
+    signedDate: new Date(), fbPosted: true, fbPostUrl: 'https://example.test/post',
+    isPaid: true, updatedBy: 'test', laborType: 'Lao động trực tiếp',
+  } });
+  const progress = ['ideaCode', 'status', 'submissionDate', 'implementationStatus', 'expectedCompletionDate'];
+  const visible = [...progress, '_id', 'fullName', 'department', 'idea', 'implementationDepartment', 'rewardStatuses', 'rewardApprovalDate'];
+  for (const path of ['/api/ideas/public','/api/ideas/public?cursor=start']) {
+    const response = await request(path);
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    const rows = Array.isArray(data) ? data : data.ideas;
+    assert.deepEqual(Object.keys(rows[0]).sort(), [...visible].sort());
+  }
+  for (const path of ['/api/ideas/code/TEST-SECRET', '/api/ideas/search?ideaCode=TEST-SECRET']) {
+    const response = await request(path);
+    assert.equal(response.status, 200);
+    assert.deepEqual(Object.keys(await response.json()).sort(), [...progress].sort());
+  }
+});

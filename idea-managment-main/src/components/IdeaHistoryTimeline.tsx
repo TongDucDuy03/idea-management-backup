@@ -64,6 +64,7 @@ function formatDateTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -110,6 +111,7 @@ function formatChangeValue(field: string, value: any): string {
       const [y, m, d] = str.split('-');
       return `${d}/${m}/${y}`;
     }
+    if (field === 'rewardApprovalDate' || field === 'submissionDate') return formatDateTime(str);
     const parsed = new Date(str);
     return Number.isNaN(parsed.getTime()) ? str : parsed.toLocaleDateString('vi-VN');
   }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { toVietnamDateStr } from '../utils/ideaTextParser';
 import { buildIdeaSubmitPayload } from '../utils/ideaSubmitPayload';
 import {
   Dialog,
@@ -48,27 +49,6 @@ const IMPLEMENTATION_STATUS_OPTIONS = [
   'Không đạt',
   'Lưu ý tưởng',
 ];
-
-const parseFieldFromIdea = (
-  ideaText: string | undefined,
-  key: 'Giải pháp' | 'Lợi ích'
-) => {
-  if (!ideaText) return '';
-  const lines = ideaText.split(/\n+/);
-  const line =
-    lines.find(l => l.trim().toLowerCase().startsWith(key.toLowerCase())) || '';
-  return line.replace(/^.*?:\s*/, '').trim();
-};
-
-const getPureIdeaText = (ideaText: string | undefined) => {
-  if (!ideaText) return '';
-  const lines = ideaText.split(/\n+/);
-  const filtered = lines.filter(l => {
-    const t = l.trim().toLowerCase();
-    return !(t.startsWith('giải pháp:') || t.startsWith('lợi ích:'));
-  });
-  return filtered.join('\n').trim();
-};
 
 const formatVndHelper = (val: any, fallbackExample: string) => {
   const num = Number(val);
@@ -127,6 +107,7 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState(0);
   const [formData, setFormData] = useState<Partial<Idea>>(EMPTY_DIALOG_STATE);
+  const original = React.useRef<Partial<Idea>>();
   const [error, setError] = useState('');
 
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -193,11 +174,11 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
         anyIdea.afterImage ||
         '';
 
-      setFormData({
+      const initial = {
         ...idea,
-        idea: getPureIdeaText(idea.idea),
+        idea: idea.idea || '',
         solution: idea.solution || '',
-        benefit: idea.benefit || parseFieldFromIdea(idea.idea, 'Giải pháp'),
+        benefit: idea.benefit || '',
         implementationDepartment: idea.implementationDepartment || '',
         note: idea.note || '',
         status: statusValue as IdeaStatus,
@@ -208,7 +189,7 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
           : undefined,
         rewardCalculationMethod: anyIdea.rewardCalculationMethod || undefined,
         benefitOutcome:
-          anyIdea.benefitOutcome || parseFieldFromIdea(idea.idea, 'Lợi ích') || '',
+          anyIdea.benefitOutcome || '',
         resourcesUsed: anyIdea.resourcesUsed || '',
         calculationDescription: anyIdea.calculationDescription || '',
         scalingOpportunity: anyIdea.scalingOpportunity || '',
@@ -225,8 +206,11 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
         fbPosted: Boolean(anyIdea.fbPosted),
         fbPostedDate: anyIdea.fbPostedDate ? new Date(anyIdea.fbPostedDate) : undefined,
         fbPostUrl: anyIdea.fbPostUrl || '',
-      });
+      };
+      original.current = initial;
+      setFormData(initial);
     } else {
+      original.current = undefined;
       setFormData(EMPTY_DIALOG_STATE);
     }
   }, [idea, open]);
@@ -243,7 +227,7 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
     const { name, value } = e.target;
     setFormData(prev => ({
       ...prev,
-      [name]: value === '' ? undefined : value,
+      [name]: name === 'rewardCalculationMethod' && value === '' ? undefined : value,
     }));
   };
 
@@ -320,7 +304,12 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const submitData = buildIdeaSubmitPayload(formData);
+      if (!formData.department?.trim() || !formData.idea?.trim()) {
+        setActiveTab(!formData.department?.trim() ? 0 : 1);
+        setError('Vui lòng nhập phòng ban và nội dung ý tưởng');
+        return;
+      }
+      const submitData = buildIdeaSubmitPayload(formData, original.current);
 
       await onSave(submitData);
       onClose();
@@ -449,11 +438,10 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                     name="ideaCode"
                     label="Mã ý tưởng"
                     value={formData.ideaCode || ''}
-                    onChange={handleTextChange}
-                    disabled={isEdit}
+                    disabled
                     fullWidth
                     size="small"
-                    helperText={isEdit ? 'Mã định danh cố định' : 'Để trống để hệ thống tự cấp mã'}
+                    helperText={isEdit ? 'Mã định danh cố định' : 'Hệ thống tự cấp mã khi lưu'}
                   />
                 </Grid>
                 <Grid item xs={12} sm={7}>
@@ -807,19 +795,7 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                     label="Hạn dự kiến hoàn thành"
                     type="date"
                     size="small"
-                    value={
-                      (formData as any).expectedCompletionDate
-                        ? (() => {
-                          const raw = (formData as any).expectedCompletionDate;
-                          const date = raw instanceof Date ? new Date(raw) : new Date(String(raw));
-                          if (Number.isNaN(date.getTime())) return '';
-                          const year = date.getFullYear();
-                          const month = String(date.getMonth() + 1).padStart(2, '0');
-                          const day = String(date.getDate()).padStart(2, '0');
-                          return `${year}-${month}-${day}`;
-                        })()
-                        : ''
-                    }
+                    value={toVietnamDateStr(formData.expectedCompletionDate)}
                     onChange={e => {
                       const value = e.target.value;
                       setFormData(prev => ({
@@ -1000,24 +976,12 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                     label="Ngày ký duyệt"
                     type="date"
                     size="small"
-                    value={
-                      formData.signedDate
-                        ? (() => {
-                            const raw = formData.signedDate;
-                            const date = raw instanceof Date ? new Date(raw) : new Date(String(raw));
-                            if (Number.isNaN(date.getTime())) return '';
-                            const year = date.getFullYear();
-                            const month = String(date.getMonth() + 1).padStart(2, '0');
-                            const day = String(date.getDate()).padStart(2, '0');
-                            return `${year}-${month}-${day}`;
-                          })()
-                        : ''
-                    }
+                    value={toVietnamDateStr(formData.signedDate)}
                     onChange={e => {
                       const value = e.target.value;
                       setFormData(prev => ({
                         ...prev,
-                        signedDate: value ? new Date(`${value}T00:00:00`) : undefined,
+                        signedDate: value ? new Date(value) : undefined,
                       }));
                     }}
                     fullWidth
@@ -1094,24 +1058,12 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                     label="Ngày đăng Facebook"
                     type="date"
                     size="small"
-                    value={
-                      formData.fbPostedDate
-                        ? (() => {
-                            const raw = formData.fbPostedDate;
-                            const date = raw instanceof Date ? new Date(raw) : new Date(String(raw));
-                            if (Number.isNaN(date.getTime())) return '';
-                            const year = date.getFullYear();
-                            const month = String(date.getMonth() + 1).padStart(2, '0');
-                            const day = String(date.getDate()).padStart(2, '0');
-                            return `${year}-${month}-${day}`;
-                          })()
-                        : ''
-                    }
+                    value={toVietnamDateStr(formData.fbPostedDate)}
                     onChange={e => {
                       const value = e.target.value;
                       setFormData(prev => ({
                         ...prev,
-                        fbPostedDate: value ? new Date(`${value}T00:00:00`) : undefined,
+                        fbPostedDate: value ? new Date(value) : undefined,
                       }));
                     }}
                     fullWidth

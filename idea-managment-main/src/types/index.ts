@@ -55,6 +55,7 @@ export const IdeaStatusLabels: Record<IdeaStatus, string> = {
 };
 
 export interface Idea {
+  __v?: number;
   _id: string;
   fullName: string;
   department: string;
