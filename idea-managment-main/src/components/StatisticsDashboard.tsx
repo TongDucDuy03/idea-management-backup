@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -45,7 +45,7 @@ import {
   AnalyticsOutlined,
   ArrowOutward as ArrowOutwardIcon,
 } from '@mui/icons-material';
-import api from '../api/config';
+import { loadDashboardIdeas } from '../utils/dashboardIdeas';
 import { Idea, IdeaStatus, IdeaStatusLabels, RewardStatus } from '../types';
 import AdvancedStatistics from './AdvancedStatistics';
 import ReportGenerator from './ReportGenerator';
@@ -63,7 +63,7 @@ import {
   isApprovedForImplementation,
   isImplementedFinalOutcome,
   normalizeProposerName,
-  shiftVietnamDateStr,
+  getVietnamTimeRange,
   toVietnamYearMonth,
 } from '../utils/statisticsMetrics';
 
@@ -162,22 +162,24 @@ const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({ isViewOnly = 
     currentMonthInit === 1 ? 12 : currentMonthInit - 1
   );
 
-  const fetchIdeas = useCallback(async () => {
-    try {
-      const response = await api.get(isViewOnly ? '/ideas/public' : '/ideas');
-      const raw = response.data;
-      setIdeas(Array.isArray(raw) ? raw : raw.ideas || raw.data || []);
-    } catch (err: any) {
-      if (err.response?.status === 401) navigate('/login');
-      else setError('Không thể tải dữ liệu ý tưởng');
-    } finally {
-      setLoading(false);
-    }
-  }, [isViewOnly, navigate]);
-
   useEffect(() => {
-    fetchIdeas();
-  }, [fetchIdeas]);
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    loadDashboardIdeas(isViewOnly, controller.signal)
+      .then(list => {
+        if (!controller.signal.aborted) setIdeas(list);
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return;
+        if (err.response?.status === 401) navigate('/login');
+        else setError('Không thể tải đủ dữ liệu thống kê. Vui lòng tải lại trang.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [isViewOnly, navigate]);
 
   const handleNavigateToAdmin = (query?: string) => {
     const target = isViewOnly ? '/admin-view' : '/admin';
@@ -192,14 +194,9 @@ const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({ isViewOnly = 
       setDateTo('');
       return;
     }
-    const to = getVietnamTodayStr();
-    let from = to;
-    if (newRange === 'week') from = shiftVietnamDateStr(-7);
-    else if (newRange === 'month') from = shiftVietnamDateStr(-30);
-    else if (newRange === 'quarter') from = shiftVietnamDateStr(-90);
-    else if (newRange === 'year') from = shiftVietnamDateStr(-365);
-    setDateFrom(from);
-    setDateTo(to);
+    const range = getVietnamTimeRange(newRange);
+    setDateFrom(range.dateFrom);
+    setDateTo(range.dateTo);
   };
 
   const handleQuickDateFilter = (type: 'today' | 'week' | 'month' | 'quarter' | 'year') => {
@@ -409,17 +406,6 @@ const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({ isViewOnly = 
     if (dateFrom) params.set('dateFrom', dateFrom);
     if (dateTo) params.set('dateTo', dateTo);
 
-    if (!dateFrom && !dateTo && timeRange !== 'all') {
-      const to = getVietnamTodayStr();
-      let from: string | null = null;
-      if (timeRange === 'week') from = shiftVietnamDateStr(-7);
-      else if (timeRange === 'month') from = shiftVietnamDateStr(-30);
-      else if (timeRange === 'quarter') from = shiftVietnamDateStr(-90);
-      else if (timeRange === 'year') from = shiftVietnamDateStr(-365);
-      if (from) params.set('dateFrom', from);
-      params.set('dateTo', to);
-    }
-
     if (additionalParams) {
       Object.entries(additionalParams).forEach(([key, value]) => {
         params.set(key, value);
@@ -607,6 +593,8 @@ const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({ isViewOnly = 
       </Box>
     );
   }
+
+  if (error) return <Alert severity="error">{error}</Alert>;
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pb: 4 }}>
@@ -981,12 +969,6 @@ const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({ isViewOnly = 
           )}
         </Box>
       </Card>
-
-      {error && (
-        <Alert severity="error" sx={{ borderRadius: '8px' }}>
-          {error}
-        </Alert>
-      )}
 
       {/* Clean VICO Precision Comparison Panel */}
       {showComparison &&

@@ -41,12 +41,11 @@ import {
 import {
   computeCompletionOnApprovedRate,
   filterIdeasByVnCriteria,
-  getVietnamTodayStr,
+  getVietnamTimeRange,
   isApprovedForImplementation,
   isImplementedFinalOutcome,
   isSuccessfulOutcome,
   normalizeProposerName,
-  shiftVietnamDateStr,
   toVietnamYearMonth,
 } from '../utils/statisticsMetrics';
 
@@ -164,15 +163,9 @@ const AdvancedStatistics: React.FC<AdvancedStatisticsProps> = ({
     }
 
     if (!dateFrom && !dateTo && timeRange && timeRange !== 'all') {
-      const to = getVietnamTodayStr();
-      let from: string | null = null;
-      if (timeRange === 'week') from = shiftVietnamDateStr(-7);
-      else if (timeRange === 'month') from = shiftVietnamDateStr(-30);
-      else if (timeRange === 'quarter') from = shiftVietnamDateStr(-90);
-      else if (timeRange === 'year') from = shiftVietnamDateStr(-365);
-
-      if (from) params.set('dateFrom', from);
-      params.set('dateTo', to);
+      const range = getVietnamTimeRange(timeRange);
+      params.set('dateFrom', range.dateFrom);
+      params.set('dateTo', range.dateTo);
     }
 
     if (additionalParams) {

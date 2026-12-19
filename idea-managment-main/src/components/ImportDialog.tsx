@@ -59,7 +59,7 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ open, onClose, onSuccess })
   const [filterStatus, setFilterStatus] = useState<'all' | 'ok' | 'warn' | 'error'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [showDiff, setShowDiff] = useState(false);
-  const [commitSummary, setCommitSummary] = useState<{ success: number; error: number } | null>(null);
+  const [commitSummary, setCommitSummary] = useState<{ success: number; error: number; skipped?: number } | null>(null);
   const [importMode, setImportMode] = useState<'patch' | 'overwrite'>('patch');
   const [rewardStatusesMode, setRewardStatusesMode] = useState<'replace' | 'merge'>('replace');
   const [isDragOver, setIsDragOver] = useState(false);
@@ -150,8 +150,8 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ open, onClose, onSuccess })
       const summary = response.data.summary;
       setCommitSummary(summary);
       if (summary.error > 0) setError((response.data.errors || ['Có dòng import thất bại']).join('; '));
-      if (summary.success > 0) setActiveStep(2);
-      onSuccess();
+      if (summary.success > 0 || summary.error === 0) setActiveStep(2);
+      if (summary.success > 0) onSuccess();
     } catch (err: any) {
       setError(err.response?.data?.message || 'Lỗi khi commit import');
     } finally {
@@ -374,6 +374,15 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ open, onClose, onSuccess })
       rewardAmount: 'Tiền thưởng (VND)',
       rewardApprovalDate: 'Ngày duyệt khen thưởng',
       rewardCalculationMethod: 'Phương thức tính thưởng',
+      laborType: 'Phân loại lao động',
+      signedDate: 'Ngày ký duyệt',
+      fbPosted: 'Đã đăng FB',
+      fbPostedDate: 'Ngày đăng FB',
+      fbPostUrl: 'Link bài FB',
+      expectedCompletionDate: 'Hạn dự kiến hoàn thành',
+      implementationStatus: 'Trạng thái triển khai',
+      netReserveStatus: 'Trạng thái duy trì/mở rộng',
+      reasonNote: 'Ghi chú lý do (Dừng/Hủy)',
     };
 
     allChangedFields.forEach(field => {
@@ -522,6 +531,7 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ open, onClose, onSuccess })
             </Typography>
             <Typography variant="body2" sx={{ color: '#64748B', mb: 2.5, maxWidth: 480, mx: 'auto' }}>
               Hỗ trợ định dạng <b>.xlsx</b>, <b>.xls</b>. Hệ thống sẽ đối chiếu theo cột &ldquo;Mã ý tưởng&rdquo; và cho phép rà soát từng dòng trước khi lưu.
+              Ngày gửi và trạng thái thanh toán chỉ dùng để đối chiếu, không cập nhật từ Excel.
             </Typography>
             <input
               ref={fileInputRef}
@@ -690,6 +700,7 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ open, onClose, onSuccess })
             </Typography>
             <Typography variant="body2" sx={{ color: '#334155' }}>
               Đã import {commitSummary?.success || 0} dòng thành công; {commitSummary?.error || 0} dòng thất bại.
+              {commitSummary?.skipped ? ` Bỏ qua ${commitSummary.skipped} dòng không thay đổi.` : ''}
             </Typography>
           </Box>
         )}

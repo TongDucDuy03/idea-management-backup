@@ -8,6 +8,7 @@ export enum ImportRowStatus {
 
 export interface IImportRow {
   rowIndex: number;
+  ideaId?: string;
   ideaCode: string;
   payload: Record<string, any>; // Các field sẽ update
   diff?: {
@@ -35,6 +36,7 @@ export interface IImportSession extends Document {
 
 const ImportRowSchema = new Schema<IImportRow>({
   rowIndex: { type: Number, required: true },
+  ideaId: String,
   // Invalid source rows must still be stored so users can review/export errors.
   ideaCode: { type: String, default: '' },
   payload: { type: Schema.Types.Mixed, required: true },

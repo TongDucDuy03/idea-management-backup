@@ -84,6 +84,7 @@ import ImportDialog from './ImportDialog';
 import RaceConfigDialog from './RaceConfigDialog';
 import SheetSyncDialog from './SheetSyncDialog';
 import api, { clearSession } from '../api/config';
+import { loadDashboardIdeas } from '../utils/dashboardIdeas';
 import {
   parseCleanIdeaPreview,
   formatCleanIdeaDetailText,
@@ -157,6 +158,12 @@ const ALL_COLUMN_FIELDS = [
   'expectedCompletionDate',
   'netReserveStatus',
   'reasonNote',
+  'laborType',
+  'signedDate',
+  'fbPosted',
+  'fbPostedDate',
+  'fbPostUrl',
+  'isPaid',
   'actions',
 ] as const;
 
@@ -208,8 +215,27 @@ const COLUMN_MENU_LABELS: Record<string, string> = {
   expectedCompletionDate: 'Hạn dự kiến hoàn thành',
   netReserveStatus: 'Trạng thái duy trì/mở rộng',
   reasonNote: 'Ghi chú lý do (Dừng/Hủy)',
+  laborType: 'Phân loại lao động',
+  signedDate: 'Ngày ký duyệt',
+  fbPosted: 'Đã đăng FB',
+  fbPostedDate: 'Ngày đăng FB',
+  fbPostUrl: 'Link bài FB',
+  isPaid: 'Đã thanh toán',
   actions: 'Thao tác',
 };
+
+const ADMIN_TRACKING_COLUMNS: GridColDef[] = [
+  { field: 'laborType', headerName: COLUMN_MENU_LABELS.laborType, width: 180 },
+  { field: 'signedDate', headerName: COLUMN_MENU_LABELS.signedDate, width: 145,
+    valueGetter: ({ value }) => toVietnamDateStr(value) },
+  { field: 'fbPosted', headerName: COLUMN_MENU_LABELS.fbPosted, width: 125,
+    valueGetter: ({ value }) => value ? 'Có' : 'Không' },
+  { field: 'fbPostedDate', headerName: COLUMN_MENU_LABELS.fbPostedDate, width: 145,
+    valueGetter: ({ value }) => toVietnamDateStr(value) },
+  { field: 'fbPostUrl', headerName: COLUMN_MENU_LABELS.fbPostUrl, width: 240 },
+  { field: 'isPaid', headerName: COLUMN_MENU_LABELS.isPaid, width: 145,
+    valueGetter: ({ value }) => value ? 'Có' : 'Không' },
+];
 
 interface BadgeTone {
   dot: string;
@@ -1166,11 +1192,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
 
   const allColumnsSelected = ALL_COLUMN_FIELDS.every((field) => columnVisibilityModel[field]);
 
+  const listRequest = useRef<AbortController | null>(null);
   const fetchIdeas = useCallback(async () => {
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
     try {
-      const response = await api.get(isViewOnly ? '/ideas/public' : '/ideas');
-      const raw = response.data;
-      const list: Idea[] = Array.isArray(raw) ? raw : raw.ideas || raw.data || [];
+      const list = await loadDashboardIdeas(isViewOnly, controller.signal);
+      if (controller.signal.aborted) return;
       setIdeas(list);
       setHistoryRefreshKey((prev) => prev + 1);
       setSelectedIdeaForDetail((prev) => {
@@ -1178,15 +1207,20 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         return list.find((item) => item._id === prev._id) || prev;
       });
     } catch (err: any) {
+      if (controller.signal.aborted) return;
       if (err.response?.status === 401) navigate('/login');
       else setError('Không thể tải dữ liệu ý tưởng');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        listRequest.current = null;
+        setLoading(false);
+      }
     }
   }, [isViewOnly, navigate]);
 
   useEffect(() => {
     fetchIdeas();
+    return () => listRequest.current?.abort();
   }, [fetchIdeas]);
 
   // Apply filters from URL query params (e.g., drill-down from /statistics)
@@ -1354,12 +1388,27 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
   // Mutation Handlers
   // ==========================================
 
+  const updateInline = useCallback(async (id: string, patch: Record<string, unknown>) => {
+    const original = ideasRef.current.find(row => row._id === id);
+    const { data } = await api.put<Idea>(`/ideas/${id}`, { ...patch, __v: original?.__v ?? 0 })
+      .catch(error => {
+        if (error.response?.status === 409) void fetchIdeas();
+        throw error;
+      });
+    // A parallel edit or a full reload may have overtaken this response.
+    if (listRequest.current || data?._id !== id || ideasRef.current.find(row => row._id === id) !== original) {
+      return fetchIdeas();
+    }
+    setIdeas(rows => rows.map(row => row._id === id ? data : row));
+    setSelectedIdeaForDetail(row => row?._id === id ? data : row);
+    setHistoryRefreshKey(key => key + 1);
+  }, [fetchIdeas]);
+
   const handleRewardCalculationMethodChange = useCallback(
     async (id: string, method: RewardCalculationMethod | undefined) => {
       if (isViewOnly) return;
       try {
-        await api.put(`/ideas/${id}`, { rewardCalculationMethod: method || null });
-        fetchIdeas();
+        await updateInline(id, { rewardCalculationMethod: method || null });
       } catch (err: any) {
         if (err.response?.status === 401) {
           clearSession();
@@ -1369,7 +1418,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         }
       }
     },
-    [isViewOnly, fetchIdeas, navigate]
+    [isViewOnly, updateInline, navigate]
   );
 
   const updateStatus = useCallback(
@@ -1379,8 +1428,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         if (rewardStatuses !== undefined) {
           updateData.rewardStatuses = rewardStatuses;
         }
-        await api.put(`/ideas/${id}`, updateData);
-        fetchIdeas();
+        await updateInline(id, updateData);
       } catch (err: any) {
         if (err.response?.status === 401) {
           clearSession();
@@ -1390,7 +1438,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         }
       }
     },
-    [fetchIdeas, navigate]
+    [updateInline, navigate]
   );
 
   const handleStatusChange = useCallback(
@@ -1472,8 +1520,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           validStatuses = validStatuses.filter((s) => s !== RewardStatus.CHO_KHEN_THUONG_20);
         }
 
-        await api.put(`/ideas/${id}`, { rewardStatuses: validStatuses });
-        fetchIdeas();
+        await updateInline(id, { rewardStatuses: validStatuses });
       } catch (err: any) {
         if (err.response?.status === 401) {
           clearSession();
@@ -1483,15 +1530,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         }
       }
     },
-    [isViewOnly, fetchIdeas, navigate]
+    [isViewOnly, updateInline, navigate]
   );
 
   const handleImplementationStatusChange = useCallback(
     async (id: string, implementationStatus: ImplementationStatusValue) => {
       if (isViewOnly) return;
       try {
-        await api.put(`/ideas/${id}`, { implementationStatus } as any);
-        fetchIdeas();
+        await updateInline(id, { implementationStatus });
       } catch (err: any) {
         if (err.response?.status === 401) {
           clearSession();
@@ -1501,7 +1547,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         }
       }
     },
-    [isViewOnly, fetchIdeas, navigate]
+    [isViewOnly, updateInline, navigate]
   );
 
   const handleDelete = useCallback(
@@ -1509,14 +1555,16 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
       if (isViewOnly) return;
       if (window.confirm('Bạn có chắc chắn muốn xóa ý tưởng này?')) {
         try {
-          await api.delete(`/ideas/${id}`);
+          const original = ideasRef.current.find(row => row._id === id);
+          await api.delete(`/ideas/${id}`, { data: { __v: original?.__v ?? 0 } });
           fetchIdeas();
         } catch (err: any) {
           if (err.response?.status === 401) {
             clearSession();
             navigate('/login');
           } else {
-            setError('Không thể xóa ý tưởng');
+            if (err.response?.status === 409) void fetchIdeas();
+            setError(err.response?.data?.message || 'Không thể xóa ý tưởng');
           }
         }
       }
@@ -1556,7 +1604,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         clearSession();
         navigate('/login');
       } else {
-        setError('Không thể lưu ý tưởng');
+        if (err.response?.status === 409) void fetchIdeas();
+        setError(err.response?.data?.message || 'Không thể lưu ý tưởng');
       }
       throw err;
     }
@@ -2693,6 +2742,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           </Typography>
         ),
       },
+      ...(!isViewOnly ? ADMIN_TRACKING_COLUMNS : []),
       ...(!isViewOnly
         ? [
           {
@@ -2805,35 +2855,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
   );
 
   // ==========================================
-  // Excel Export Handlers (100% Preserved)
+  // Excel Export Handlers
   // ==========================================
 
   const handleExportExcel = async () => {
     const fieldDisplayNames: Record<string, string> = {
-      ideaCode: 'Mã ý tưởng',
+      ...COLUMN_MENU_LABELS,
       beforeImage: 'Hình trước',
       afterImage: 'Hình sau',
-      fullName: 'Họ và tên',
-      department: 'Đơn vị',
-      idea: 'Ý tưởng',
-      solution: 'Thực trạng',
-      benefit: 'Giải pháp',
-      benefitOutcome: 'Lợi ích mang lại',
-      resourcesUsed: 'Nguồn lực sử dụng',
-      calculationDescription: 'Mô tả cách tính',
-      scalingOpportunity: 'Cơ hội nhân rộng phát triển',
-      status: 'Trạng thái',
-      rewardStatuses: 'Tình trạng khen thưởng',
-      rewardCalculationMethod: 'Phương thức tính thưởng',
-      implementationStatus: 'Trạng thái triển khai',
-      expectedCompletionDate: 'Hạn dự kiến hoàn thành',
-      netReserveStatus: 'Trạng thái duy trì/mở rộng',
-      reasonNote: 'Ghi chú lý do (Dừng/Hủy)',
-      implementationDepartment: 'Phòng ban triển khai',
-      note: 'Ghi chú',
-      benefitValue: 'Giá trị làm lợi (VND)',
-      rewardAmount: 'Tiền thưởng (VND)',
-      rewardApprovalDate: 'Ngày duyệt khen thưởng',
       submissionDate: 'Ngày gửi',
     };
 
@@ -2853,7 +2882,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
     };
 
     const visibleFields = Array.from(
-      new Set(visibleGridFields.flatMap((field) => summaryFieldMapping[field] || [field]))
+      new Set(['ideaCode', ...visibleGridFields.flatMap((field) => summaryFieldMapping[field] || [field])])
     ).filter((field) => field !== 'actions');
 
     const exportData = filteredIdeas.map((idea) => {
@@ -2874,21 +2903,17 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
             (idea as any).afterImagePath ||
             (idea as any).afterImage;
           row[displayName] = hasImg ? 'Có' : 'Không';
-        } else if (field === 'benefitValue' || field === 'rewardAmount') {
-          const value = (idea as any)[field];
-          row[displayName] = value ? value.toLocaleString('vi-VN') : '0';
         } else if (field === 'rewardApprovalDate') {
-          const date = (idea as any)[field];
+          // Excel stores wall time, not a timezone. Keep the full Vietnamese
+          // timestamp (including milliseconds) and format the cell separately.
+          const date = idea.rewardApprovalDate;
           row[displayName] = date
-            ? new Date(date).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+            ? (new Date(date).getTime() + 7 * 3600000 - Date.UTC(1899, 11, 30)) / 86400000
             : '';
-        } else if (field === 'expectedCompletionDate') {
-          const date = (idea as any)[field];
-          row[displayName] = date ? new Date(date).toLocaleDateString('vi-VN') : '';
-        } else if (field === 'submissionDate') {
-          row[displayName] = new Date((idea as any)[field]).toLocaleDateString('vi-VN');
-        } else if (field === 'idea') {
-          row[displayName] = (idea as any)[field] || '-';
+        } else if (['expectedCompletionDate', 'signedDate', 'fbPostedDate', 'submissionDate'].includes(field)) {
+          row[displayName] = toVietnamDateStr((idea as any)[field]);
+        } else if (field === 'fbPosted' || field === 'isPaid') {
+          row[displayName] = (idea as any)[field] ? 'Có' : 'Không';
         } else if (field === 'status') {
           row[displayName] = IdeaStatusLabels[normalizeIdeaStatus(idea.status)];
         } else if (field === 'rewardStatuses') {
@@ -2901,7 +2926,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           const method = (idea as any)[field] as RewardCalculationMethod | undefined;
           row[displayName] = method ? RewardCalculationMethodLabels[method] : '';
         } else {
-          row[displayName] = (idea as any)[field] || '-';
+          row[displayName] = (idea as any)[field] ?? '';
         }
       });
 
@@ -2910,6 +2935,16 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
 
     const XLSX = await import('xlsx');
     const ws = XLSX.utils.json_to_sheet(exportData);
+    visibleFields.forEach((field, c) => {
+      if (!['benefitValue', 'rewardAmount', 'rewardApprovalDate'].includes(field)) return;
+      for (let r = 1; r <= exportData.length; r++) {
+        const cell = ws[XLSX.utils.encode_cell({ r, c })];
+        if (cell?.t !== 'n') continue;
+        cell.z = field === 'rewardApprovalDate'
+          ? 'dd/mm/yyyy hh:mm:ss'
+          : Number.isInteger(cell.v) ? '#,##0' : '#,##0.00';
+      }
+    });
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Ý tưởng cải tiến');
     XLSX.writeFile(wb, 'danh_sach_y_tuong.xlsx');

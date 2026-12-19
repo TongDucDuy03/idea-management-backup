@@ -383,3 +383,50 @@ test('Excel accepts uppercase extension and reports actual partial commit failur
   await page.getByRole('button', { name: 'Import', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Chọn file Excel', exact: true })).toBeVisible();
 });
+
+test('the actual reward export can be reimported without changing money, timestamps or version', async ({ page }) => {
+  await login(page);
+  await page.getByRole('group', { name: 'Chế độ hiển thị bảng ý tưởng' })
+    .getByRole('button', { name: 'Khen thưởng', exact: true }).click();
+  const before = await dataRows(page);
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Xuất Excel', exact: true }).click();
+  const file = await pending;
+  const buffer = await fs.readFile(await file.path());
+  const workbook = XLSX.read(buffer, { type: 'buffer' });
+  const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+  const row = rows.find(item => item['Mã ý tưởng'] === 'E2E-A3');
+  expect(row['Tiền thưởng (VND)']).toBe(200000);
+  expect(row['Giá trị làm lợi (VND)']).toBe(1000000);
+  expect(row['Ngày duyệt khen thưởng']).toBeTruthy();
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: file.suggestedFilename(), mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer,
+  });
+  await expect(dialog.getByText(/OK 2 · Cảnh báo 0 · Lỗi 0/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Import 2 dòng' }).click();
+  await expect(dialog.getByText(/2 dòng không thay đổi/)).toBeVisible();
+  expect(await dataRows(page)).toEqual(before);
+});
+
+test('editing a note preserves raw paragraphs and admin cannot submit a blank idea from another tab', async ({ page }) => {
+  await login(page);
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Thêm ý tưởng', exact: true }).click();
+  await dialog.getByLabel('Họ và tên').fill('Kiểm thử giữ văn bản');
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option').first().click();
+  await dialog.getByRole('button', { name: 'Thêm mới', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('nội dung ý tưởng');
+  const raw = 'Đề xuất\n\nGiải pháp: dòng đầu\ndòng tiếp\nLợi ích: không mất chữ';
+  await dialog.getByRole('textbox', { name: /^Ý tưởng/ }).fill(raw);
+  await dialog.getByRole('button', { name: 'Thêm mới', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const created = (await dataRows(page)).find(row => row.idea === raw);
+  await editRow(page, created.ideaCode);
+  await dialog.getByLabel('Ghi chú', {exact:true}).fill('Chỉ sửa ghi chú');
+  await dialog.getByRole('button', {name:'Cập nhật',exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await dataRows(page)).find(row => row._id === created._id)).toMatchObject({idea:raw,note:'Chỉ sửa ghi chú'});
+});

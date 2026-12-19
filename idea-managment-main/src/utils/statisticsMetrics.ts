@@ -102,6 +102,15 @@ export function shiftVietnamDateStr(daysOffset: number, now: Date = new Date()):
   return toVietnamDateStr(shifted);
 }
 
+/** Hai đầu mốc đều được tính: 7 ngày qua bắt đầu từ hôm nay trừ 6 ngày. */
+export function getVietnamTimeRange(timeRange: string, now: Date = new Date()) {
+  const offsets: Record<string, number> = { week: -6, month: -29, quarter: -90, year: -365 };
+  return {
+    dateFrom: shiftVietnamDateStr(offsets[timeRange] ?? 0, now),
+    dateTo: getVietnamTodayStr(now),
+  };
+}
+
 /**
  * Lọc danh sách ý tưởng theo khoảng ngày chuẩn múi giờ Việt Nam (Asia/Ho_Chi_Minh),
  * tránh rớt sổ ca đêm 00:00–06:59 và tránh lệch khi trình duyệt ở múi giờ khác.
@@ -135,11 +144,9 @@ export function filterIdeasByVnCriteria(
   let effectiveTo = dateTo;
 
   if (!effectiveFrom && !effectiveTo && timeRange && timeRange !== 'all') {
-    effectiveTo = getVietnamTodayStr(now);
-    if (timeRange === 'week') effectiveFrom = shiftVietnamDateStr(-7, now);
-    else if (timeRange === 'month') effectiveFrom = shiftVietnamDateStr(-30, now);
-    else if (timeRange === 'quarter') effectiveFrom = shiftVietnamDateStr(-90, now);
-    else if (timeRange === 'year') effectiveFrom = shiftVietnamDateStr(-365, now);
+    const range = getVietnamTimeRange(timeRange, now);
+    effectiveFrom = range.dateFrom;
+    effectiveTo = range.dateTo;
   }
 
   return ideas.filter(idea => {

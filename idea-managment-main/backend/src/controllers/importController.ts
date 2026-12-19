@@ -4,7 +4,8 @@ import * as XLSX from 'xlsx';
 import ImportSession, { ImportRowStatus, IImportRow } from '../models/ImportSession';
 import Idea, { IdeaStatus, RewardStatus, RewardCalculationMethod } from '../models/Idea';
 import { AuthRequest } from '../middleware/auth';
-import { enqueueIdeasPushToSheet } from '../services/sheetSyncService';
+import { enqueueIdeasPushToSheet, parseSheetNumber } from '../services/sheetSyncService';
+import { hasRewardConflict, isValidVnd, versionFilter, vietnamDay } from '../services/ideaIntegrity';
 import {
   buildActorFromRequest,
   diffIdeaChanges,
@@ -83,25 +84,47 @@ const DEFAULT_COLUMN_MAPPING: Record<string, string> = {
   'FB Post URL': 'fbPostUrl'
 };
 
-// Hàm parse date từ Excel (hỗ trợ cả string và serial number)
-// Xử lý đúng timezone cho Việt Nam (GMT+7)
-function parseExcelDate(value: any): Date | null {
-  if (value == null || value === '') return null;
+// Excel serials use local wall time. Approval is an instant; other fields
+// represent Vietnamese calendar dates and are stored at UTC midnight.
+function parseExcelDate(value: unknown, approval: boolean, current: Date | null): Date | null {
   if (typeof value === 'number') {
-    if (!Number.isFinite(value) || value < 1 || value > 2958465) return null;
-    return new Date(Date.UTC(1899, 11, 30) + value * 86400000);
+    if (!Number.isFinite(value) || value < 1 || value >= 2958466 || Math.floor(value) === 60) return null;
+    const origin = Date.UTC(1899, 11, value < 60 ? 31 : 30);
+    const ms = origin + Math.round((approval ? value : Math.floor(value)) * 86400000);
+    return new Date(ms - (approval ? 7 * 3600000 : 0));
   }
   const text = String(value).trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/.exec(text);
-  const local = /^(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2}|\d{4}))?$/.exec(text);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?)(Z|[+-]\d{2}:\d{2})?)?$/.exec(text);
+  const local = /^(?:(\d{1,2}:\d{2}:\d{2})\s+)?(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2}|\d{4}))?$/.exec(text);
   if (!iso && !local) return null;
-  const day = Number(iso ? iso[3] : local![1]);
-  const month = Number(iso ? iso[2] : local![2]);
-  let year = Number(iso ? iso[1] : local![3] || new Date().getFullYear());
+  const day = Number(iso ? iso[3] : local![2]);
+  const month = Number(iso ? iso[2] : local![3]);
+  let year = Number(iso ? iso[1] : local![4] || vietnamDay(new Date())?.slice(0, 4));
   if (year < 100) year += year > 50 ? 1900 : 2000;
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
-  return date;
+  const ymd = date.toISOString().slice(0, 10);
+  const clock = iso ? iso[4] : local![1];
+  if (!clock && !approval) return date;
+  if (!clock && current && vietnamDay(current) === ymd) return current;
+  const time = clock?.length === 7 ? '0' + clock : clock || '00:00:00';
+  if (Number(time.split(':')[0]) > 23) return null;
+  const timestamp = new Date(ymd + 'T' + time + (iso?.[5] || '+07:00'));
+  if (!Number.isFinite(timestamp.getTime())) return null;
+  if (!approval) return new Date(vietnamDay(timestamp)! + 'T00:00:00Z');
+  // Previous exports displayed seconds only, so preserve subsecond precision.
+  if (local && current && Math.floor(current.getTime() / 1000) === timestamp.getTime() / 1000) return current;
+  return timestamp;
+}
+
+// Mongoose may omit a property whose empty form value is '' or null.
+function sameFieldValue(field: string, left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
+  }
+  if (left instanceof Date && right instanceof Date) return left.getTime() === right.getTime();
+  if (field === 'fbPosted') return Boolean(left) === Boolean(right);
+  return (left ?? '') === (right ?? '');
 }
 
 async function validateAndParseRow(
@@ -200,7 +223,7 @@ async function validateAndParseRow(
 
       if (rewardStatuses.length > 0) {
         // Kiểm tra xung đột
-        const hasConflict = checkRewardConflict(rewardStatuses);
+        const hasConflict = hasRewardConflict(rewardStatuses);
         if (hasConflict) {
           messages.push('Có xung đột trong tình trạng khen thưởng (vừa CHỜ vừa ĐÃ cùng loại)');
           status = ImportRowStatus.ERROR;
@@ -413,26 +436,6 @@ async function validateAndParseRow(
     }
   }
 
-  // Reward Approval Date
-  if (row[columnMapping['rewardApprovalDate']] !== undefined || row['Ngày duyệt khen thưởng'] !== undefined || row['Reward Approval Date'] !== undefined) {
-    const dateValue = row[columnMapping['rewardApprovalDate']] ?? row['Ngày duyệt khen thưởng'] ?? row['Reward Approval Date'];
-    if (dateValue !== null && dateValue !== undefined && dateValue.toString().trim() !== '') {
-      const date = parseExcelDate(dateValue);
-      if (date) {
-        const currentDate = idea.rewardApprovalDate ? new Date(idea.rewardApprovalDate).getTime() : null;
-        const newDate = date.getTime();
-        if (currentDate !== newDate) {
-          payload.rewardApprovalDate = date;
-          diff.current.rewardApprovalDate = idea.rewardApprovalDate || null;
-          diff.new.rewardApprovalDate = date;
-          if (status === ImportRowStatus.OK) {
-            status = ImportRowStatus.WARNING;
-          }
-        }
-      }
-    }
-  }
-
   // Implementation Status (Trạng thái triển khai)
   // Kiểm tra cột có tồn tại trong Excel không
   const implStatusCol = columnMapping['implementationStatus'];
@@ -460,40 +463,6 @@ async function validateAndParseRow(
         payload.implementationStatus = trimmedValue;
         diff.current.implementationStatus = currentValue;
         diff.new.implementationStatus = trimmedValue;
-        if (status === ImportRowStatus.OK) {
-          status = ImportRowStatus.WARNING;
-        }
-      }
-    }
-  }
-
-  // Expected Completion Date (Hạn dự kiến hoàn thành)
-  const expectedDateCol = columnMapping['expectedCompletionDate'];
-  const hasExpectedDateCol = expectedDateCol && row[expectedDateCol] !== undefined;
-  const hasExpectedDateColVN = row['Hạn dự kiến hoàn thành'] !== undefined;
-  const hasExpectedDateColEN = row['Expected Completion Date'] !== undefined;
-
-  if (hasExpectedDateCol || hasExpectedDateColVN || hasExpectedDateColEN) {
-    const dateValue = row[expectedDateCol] ?? row['Hạn dự kiến hoàn thành'] ?? row['Expected Completion Date'];
-    const date = parseExcelDate(dateValue);
-    const currentDate = (idea as any).expectedCompletionDate ? new Date((idea as any).expectedCompletionDate).getTime() : null;
-
-    // Nếu giá trị là empty trong Excel → xóa data
-    if (dateValue === null || dateValue === undefined || dateValue.toString().trim() === '') {
-      if (currentDate !== null) {
-        payload.expectedCompletionDate = null;
-        diff.current.expectedCompletionDate = (idea as any).expectedCompletionDate || null;
-        diff.new.expectedCompletionDate = null;
-        if (status === ImportRowStatus.OK) {
-          status = ImportRowStatus.WARNING;
-        }
-      }
-    } else if (date !== null) {
-      const newDate = date.getTime();
-      if (currentDate !== newDate) {
-        payload.expectedCompletionDate = date;
-        diff.current.expectedCompletionDate = (idea as any).expectedCompletionDate || null;
-        diff.new.expectedCompletionDate = date;
         if (status === ImportRowStatus.OK) {
           status = ImportRowStatus.WARNING;
         }
@@ -607,43 +576,6 @@ async function validateAndParseRow(
     }
   }
 
-  // Ngày ký duyệt & Ngày đăng Facebook
-  for (const [field, labels] of [
-    ['signedDate', ['Ngày ký duyệt', 'Ngày ký', 'Signed Date']],
-    ['fbPostedDate', ['Ngày đăng FB', 'Ngày đăng Facebook', 'FB Posted Date']],
-  ] as const) {
-    const mappedCol = columnMapping[field];
-    const hasMapped = Boolean(mappedCol && row[mappedCol] !== undefined);
-    const matchingHeader = labels.find((lbl) => row[lbl] !== undefined);
-    if (hasMapped || matchingHeader) {
-      const rawVal = (mappedCol ? row[mappedCol] : undefined) ?? (matchingHeader ? row[matchingHeader] : undefined);
-      const currentVal = (idea as any)[field] ?? null;
-      if (rawVal === null || rawVal === undefined || String(rawVal).trim() === '') {
-        if (currentVal !== null) {
-          payload[field] = null;
-          diff.current[field] = currentVal;
-          diff.new[field] = null;
-          if (status === ImportRowStatus.OK) status = ImportRowStatus.WARNING;
-        }
-      } else {
-        const parsed = parseExcelDate(rawVal);
-        if (!parsed) {
-          messages.push(`Định dạng ngày không hợp lệ cho ${labels[0]}: ${rawVal}`);
-          status = ImportRowStatus.ERROR;
-        } else {
-          const prevIso = currentVal ? new Date(currentVal).toISOString().slice(0, 10) : null;
-          const nextIso = parsed.toISOString().slice(0, 10);
-          if (prevIso !== nextIso) {
-            payload[field] = parsed;
-            diff.current[field] = currentVal;
-            diff.new[field] = parsed;
-            if (status === ImportRowStatus.OK) status = ImportRowStatus.WARNING;
-          }
-        }
-      }
-    }
-  }
-
   // Đã đăng Facebook
   const fbPostedCol = columnMapping['fbPosted'];
   const fbPostedHeader = ['Đã đăng FB', 'Đã đăng Facebook', 'FB Posted'].find((lbl) => row[lbl] !== undefined);
@@ -654,7 +586,7 @@ async function validateAndParseRow(
     const currentFb = Boolean((idea as any).fbPosted);
     if (rawFb === '') {
       if (currentFb) {
-        payload.fbPosted = false;
+        payload.fbPosted = null; // Patch ignores a blank cell; overwrite clears it.
         diff.current.fbPosted = true;
         diff.new.fbPosted = false;
         if (status === ImportRowStatus.OK) status = ImportRowStatus.WARNING;
@@ -718,16 +650,21 @@ async function validateAndParseRow(
   for (const field of ['benefitValue', 'rewardAmount']) {
     const column = columnMapping[field];
     if (!column || row[column] === undefined) continue;
-    const raw = String(row[column] ?? '').trim();
-    const numeric = raw.replace(/,/g, '');
+    // Numeric cells already have a precise value. Only normalize grouping
+    // separators in text cells (including vi-VN strings from old exports).
+    const value = row[column];
+    const raw = String(value ?? '').trim();
     if (raw === '') {
       payload[field] = null;
-    } else if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(numeric) || !Number.isFinite(Number(numeric))) {
-      status = ImportRowStatus.ERROR;
-      messages.push(`Số tiền không hợp lệ ở cột ${column}`);
-      continue;
     } else {
-      payload[field] = Number(numeric);
+      const amount = typeof value === 'number' ? value : parseSheetNumber(raw);
+      if (amount === null || !Number.isFinite(amount) || amount < 0 ||
+          amount > Number.MAX_SAFE_INTEGER || (field === 'rewardAmount' && !isValidVnd(amount))) {
+        status = ImportRowStatus.ERROR;
+        messages.push(`Số tiền không hợp lệ ở cột ${column}`);
+        continue;
+      }
+      payload[field] = amount;
     }
     diff.current[field] = (idea as any)[field] ?? null;
     diff.new[field] = payload[field];
@@ -753,62 +690,52 @@ async function validateAndParseRow(
     }
   }
 
-  // Validate all supplied date columns consistently, including numeric Excel dates.
-  for (const field of ['submissionDate', 'rewardApprovalDate', 'expectedCompletionDate']) {
-    const column = Object.keys(DEFAULT_COLUMN_MAPPING).find(key => DEFAULT_COLUMN_MAPPING[key] === field && Object.prototype.hasOwnProperty.call(row, key));
-    if (!column) continue;
+  // Ngày gửi là thời điểm hệ thống cấp; không cho Excel ghi đè khi cập nhật.
+  for (const field of ['rewardApprovalDate', 'expectedCompletionDate', 'signedDate', 'fbPostedDate'] as const) {
+    const column = columnMapping[field];
+    if (!column || row[column] === undefined) continue;
     const raw = row[column];
     const blank = raw == null || String(raw).trim() === '';
-    const parsed = blank ? null : parseExcelDate(raw);
-    if ((!blank && !parsed) || (blank && field === 'submissionDate')) {
+    const current = idea[field] ?? null;
+    const approval = field === 'rewardApprovalDate';
+    const parsed = blank ? null : parseExcelDate(raw, approval, current);
+    if (!blank && !parsed) {
       status = ImportRowStatus.ERROR;
       messages.push(`Ngày không hợp lệ ở cột ${column}`);
-    } else {
+      continue;
+    }
+    const same = approval
+      ? current?.getTime() === parsed?.getTime()
+      : vietnamDay(current) === vietnamDay(parsed);
+    if (!same) {
       payload[field] = parsed;
-      diff.current[field] = (idea as any)[field] || null;
+      diff.current[field] = current;
       diff.new[field] = parsed;
-      if (status === ImportRowStatus.OK) status = ImportRowStatus.WARNING;
     }
   }
 
-  // Chỉ giữ lại các field có thay đổi trong diff (để frontend chỉ hiển thị các cột có thay đổi)
-  const finalDiff: { current: Record<string, any>; new: Record<string, any> } = {
-    current: {},
-    new: {}
-  };
-  
-  Object.keys(diff.new).forEach(field => {
-    const currentVal = diff.current[field];
-    const newVal = diff.new[field];
-    
-    // So sánh giá trị (xử lý array, object, date)
-    let hasChanged = false;
-    
-    // Xử lý array đặc biệt (như rewardStatuses) - cần sort trước khi so sánh
-    if (Array.isArray(currentVal) && Array.isArray(newVal)) {
-      const currentSorted = [...currentVal].sort();
-      const newSorted = [...newVal].sort();
-      hasChanged = JSON.stringify(currentSorted) !== JSON.stringify(newSorted);
-    } else if (currentVal instanceof Date && newVal instanceof Date) {
-      hasChanged = currentVal.getTime() !== newVal.getTime();
-    } else if (typeof currentVal === 'object' && typeof newVal === 'object' && currentVal !== null && newVal !== null) {
-      hasChanged = JSON.stringify(currentVal) !== JSON.stringify(newVal);
-    } else {
-      // So sánh enum values bằng string để đảm bảo chính xác
-      hasChanged = String(currentVal) !== String(newVal);
+  // No-op fields must not reappear in the commit payload after a later web edit.
+  for (const field of Object.keys(diff.new)) {
+    const current = diff.current[field];
+    const next = diff.new[field];
+    // Match the trimmed Excel input without writing that normalization back.
+    const sameText = typeof current === 'string' && typeof next === 'string' && current.trim() === next.trim();
+    if (sameText || sameFieldValue(field, current, next)) {
+      delete diff.current[field];
+      delete diff.new[field];
+      delete payload[field];
     }
-    
-    if (hasChanged) {
-      finalDiff.current[field] = currentVal;
-      finalDiff.new[field] = newVal;
-    }
-  });
+  }
+  const changed = Object.keys(diff.new).length > 0;
+  if (status !== ImportRowStatus.ERROR) status = changed ? ImportRowStatus.WARNING : ImportRowStatus.OK;
+  if (!changed && status === ImportRowStatus.OK) messages.push('Không có thay đổi');
 
   return {
     rowIndex,
+    ideaId: String(idea._id),
     ideaCode: ideaCode.toString().trim(),
     payload,
-    diff: Object.keys(finalDiff.new).length > 0 ? finalDiff : undefined,
+    diff: changed ? diff : undefined,
     status,
     messages,
     selected: status === ImportRowStatus.OK
@@ -894,16 +821,6 @@ function parseRewardStatuses(value: string): RewardStatus[] {
   return statuses;
 }
 
-// Kiểm tra xung đột trong reward statuses
-function checkRewardConflict(statuses: RewardStatus[]): boolean {
-  const hasCho50k = statuses.includes(RewardStatus.CHO_KHEN_THUONG_50K);
-  const hasDa50k = statuses.includes(RewardStatus.DA_KHEN_THUONG_50K);
-  const hasCho20 = statuses.includes(RewardStatus.CHO_KHEN_THUONG_20);
-  const hasDa20 = statuses.includes(RewardStatus.DA_KHEN_THUONG_20);
-
-  return (hasCho50k && hasDa50k) || (hasCho20 && hasDa20);
-}
-
 // POST /api/imports/preview
 export const previewImport = async (req: Request, res: Response) => {
   try {
@@ -931,12 +848,23 @@ export const previewImport = async (req: Request, res: Response) => {
       }
     });
 
-    // Validate và parse từng row
     const importRows: IImportRow[] = [];
+    const firstByCode = new Map<string, IImportRow>();
     for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
-      const parsedRow = await validateAndParseRow(row, i + 2, columnMapping); // +2 vì Excel bắt đầu từ 1 và có header
-      importRows.push(parsedRow);
+      const row = await validateAndParseRow(rows[i], i + 2, columnMapping);
+      importRows.push(row);
+      if (!row.ideaCode) continue;
+      const first = firstByCode.get(row.ideaCode);
+      if (!first) {
+        firstByCode.set(row.ideaCode, row);
+      } else {
+        const message = `Trùng mã ý tưởng ${row.ideaCode} trong file`;
+        for (const duplicate of [first, row]) {
+          duplicate.status = ImportRowStatus.ERROR;
+          duplicate.selected = false;
+          if (!duplicate.messages.includes(message)) duplicate.messages.push(message);
+        }
+      }
     }
 
     // Tính summary
@@ -1018,6 +946,7 @@ export const commitImport = async (req: AuthRequest, res: Response) => {
     }
 
     let successCount = 0;
+    let skippedCount = 0;
     let errorCount = 0;
     const errors: string[] = [];
     const actor = buildActorFromRequest(req, { username: 'admin', role: 'system' });
@@ -1035,19 +964,25 @@ export const commitImport = async (req: AuthRequest, res: Response) => {
         }
 
         const beforeObj = idea.toObject();
-        const updateData: any = {};
-        
-        if (mode === 'patch') {
-          // Patch preserves blank cells, including an empty reward selection; zero is a value.
-          Object.keys(row.payload).forEach(key => {
-            const value = row.payload[key];
-            if (value !== '' && value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)) {
-              updateData[key] = row.payload[key];
-            }
-          });
-        } else {
-          // Overwrite: update tất cả field trong payload
-          Object.assign(updateData, row.payload);
+        // Only apply edits this preview actually showed. Old sessions cannot
+        // safely authorize a write against a replaced record with the same code.
+        if (row.ideaId !== String(idea._id)) {
+          throw new Error(`Vui lòng xem trước lại mã ${row.ideaCode} trước khi nhập`);
+        }
+        const updateData: Record<string, any> = {};
+        for (const [key, value] of Object.entries(row.payload || {})) {
+          const blank = value == null || value === '' || (Array.isArray(value) && !value.length);
+          if (mode === 'patch' && blank) continue;
+          if ((key === 'idea' || key === 'department') && blank) {
+            throw new Error('Không được xóa nội dung ý tưởng hoặc đơn vị');
+          }
+          const actual = idea.get(key);
+          const previous = row.diff?.current?.[key];
+          if (sameFieldValue(key, actual, value)) continue;
+          if (!sameFieldValue(key, actual, previous)) {
+            throw new Error(`Mã ${row.ideaCode} đã thay đổi sau khi xem trước. Vui lòng tải lại file.`);
+          }
+          updateData[key] = key === 'fbPosted' && value === null ? false : value;
         }
 
         // Xử lý rewardStatuses đặc biệt (merge hoặc replace)
@@ -1056,35 +991,37 @@ export const commitImport = async (req: AuthRequest, res: Response) => {
             const current = (idea.rewardStatuses || []) as RewardStatus[];
             const newStatuses = updateData.rewardStatuses as RewardStatus[];
             const merged = [...new Set([...current, ...newStatuses])];
-            if (checkRewardConflict(merged)) throw new Error('Tình trạng khen thưởng sau khi gộp bị mâu thuẫn');
+            if (hasRewardConflict(merged)) throw new Error('Tình trạng khen thưởng sau khi gộp bị mâu thuẫn');
             updateData.rewardStatuses = merged;
           }
           // Nếu không phải merge thì replace (mặc định)
         }
 
         const changes = diffIdeaChanges(beforeObj, { ...beforeObj, ...updateData });
-        if (changes.length > 0) {
-          updateData.updatedAt = new Date();
-          updateData.updatedBy = actor.username;
+        if (!changes.length) {
+          skippedCount++;
+          continue;
         }
-
-        const updatedIdea = await Idea.findByIdAndUpdate(idea._id, updateData, { new: true, runValidators: true });
-        if (changes.length > 0) {
-          if (updatedIdea) ideasToPush.push(updatedIdea);
-          historyEntries.push({
-            ideaId: idea._id,
-            ideaCode: idea.ideaCode,
-            action: 'import_update',
-            source: 'excel_import',
-            actor,
-            changes,
-            metadata: {
-              fileName: session.fileName,
-              importSessionId: String(session._id),
-              importMode: mode,
-            },
-          });
-        }
+        const updatedIdea = await Idea.findOneAndUpdate(
+          { _id: idea._id, ...versionFilter(idea.__v ?? 0) },
+          { $set: { ...updateData, updatedAt: new Date(), updatedBy: actor.username }, $inc: { __v: 1 } },
+          { new: true, runValidators: true }
+        );
+        if (!updatedIdea) throw new Error(`Mã ${row.ideaCode} vừa thay đổi. Vui lòng xem trước lại.`);
+        ideasToPush.push(updatedIdea);
+        historyEntries.push({
+          ideaId: idea._id,
+          ideaCode: idea.ideaCode,
+          action: 'import_update',
+          source: 'excel_import',
+          actor,
+          changes,
+          metadata: {
+            fileName: session.fileName,
+            importSessionId: String(session._id),
+            importMode: mode,
+          },
+        });
         successCount++;
       } catch (error: any) {
         errorCount++;
@@ -1101,6 +1038,7 @@ export const commitImport = async (req: AuthRequest, res: Response) => {
       summary: {
         total: rowsToImport.length,
         success: successCount,
+        skipped: skippedCount,
         error: errorCount
       },
       errors: errors.length > 0 ? errors : undefined
