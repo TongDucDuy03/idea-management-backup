@@ -33,6 +33,8 @@ import {
 import api from '../api/config';
 
 interface SheetBatchSyncSummary {
+  previewId?: string;
+  dateOrder?: 'DMY' | 'MDY';
   source: 'sheets_api' | 'published_csv';
   dryRun: boolean;
   executedAt: string;
@@ -43,6 +45,8 @@ interface SheetBatchSyncSummary {
   notFoundInDb: number;
   skippedPendingPush?: number;
   pendingPushSample?: string[];
+  skippedConflict?: number;
+  conflictSample?: string[];
   warningCount: number;
   warningsSample: Array<{ ideaCode: string; warnings: string[] }>;
   changesSample: Array<{ ideaCode: string; fields: string[] }>;
@@ -130,7 +134,7 @@ const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSync
     try {
       const res = await api.post<{ message: string; summary: SheetBatchSyncSummary }>(
         '/sync/pull-from-sheet',
-        { dryRun }
+        !dryRun && preview?.previewId ? { dryRun, previewId: preview.previewId } : { dryRun }
       );
       setPullSummary(res.data.summary);
       setPreview(dryRun ? res.data.summary : null);
@@ -141,7 +145,7 @@ const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSync
       }
     } catch (err: any) {
       setError(err?.response?.data?.message || err?.message || 'Không thể đồng bộ từ Google Sheet');
-      if (!dryRun) setPreview(null);
+      setPreview(null);
     } finally {
       setBusyAction(null);
     }
@@ -356,6 +360,19 @@ const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSync
                     )}
                   </Box>
 
+                  {!!pullSummary.skippedConflict && (
+                    <Alert severity="warning" sx={{ mb: 1 }}>
+                      Bỏ qua {pullSummary.skippedConflict} ý tưởng vừa thay đổi trên Web
+                      {pullSummary.conflictSample?.length ? `: ${pullSummary.conflictSample.join(', ')}` : ''}.
+                      Hãy xem trước và đồng bộ lại.
+                    </Alert>
+                  )}
+                  {pullSummary.dateOrder && (
+                    <Typography variant="body2" color="text.secondary">
+                      Ngày có thể hiểu theo hai cách (ví dụ 05/11/2026) được đọc theo{' '}
+                      {pullSummary.dateOrder === 'DMY' ? 'ngày/tháng/năm (5 tháng 11)' : 'tháng/ngày/năm (11 tháng 5)'}.
+                    </Typography>
+                  )}
                   {pullSummary.changesSample.length > 0 && (
                     <TableContainer sx={{ maxHeight: 200, mb: 1.5 }}>
                       <Table size="small">

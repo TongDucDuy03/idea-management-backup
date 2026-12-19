@@ -383,6 +383,115 @@ const adminHeaders = (admin, extra = {}) => ({
   ...extra,
 });
 
+test('sheet preview: a changed source or changed web record requires review before any write', async () => {
+  const idea = await makeIdea('PREVIEW-A', { rewardAmount: 50000 });
+  await makeIdea('PREVIEW-B', { rewardAmount: 60000 });
+  const sheet = fakeSheet([['Mã ý tưởng', 'Tiền thưởng (VND)'], ['PREVIEW-A', '80000']]);
+  const admin = await login();
+  const pull = body => request('/api/sync/pull-from-sheet', adminHeaders(admin, { method: 'POST', body }));
+  const preview = async () => (await (await pull({ dryRun: true })).json()).summary;
+  const first = await preview();
+  assert.ok(first.previewId);
+  sheet.rows.push(['PREVIEW-B', '90000']);
+  assert.equal((await pull({ dryRun: false, previewId: first.previewId })).status, 409);
+  assert.equal(await IdeaHistory.countDocuments(), 0);
+  const second = await preview();
+  await Idea.updateOne({ ideaCode: 'PREVIEW-B' }, { $set: { rewardAmount: 70000 }, $inc: { __v: 1 } });
+  assert.equal((await pull({ dryRun: false, previewId: second.previewId })).status, 409);
+  assert.equal((await Idea.findById(idea._id)).rewardAmount, 50000);
+  assert.equal((await Idea.findOne({ ideaCode: 'PREVIEW-B' })).rewardAmount, 70000);
+  const third = await preview();
+  assert.equal((await pull({ dryRun: false, previewId: third.previewId })).status, 200);
+  assert.equal((await Idea.findById(idea._id)).rewardAmount, 80000);
+  assert.equal((await Idea.findById(idea._id)).__v, 1);
+  assert.equal((await pull({ dryRun: false, previewId: third.previewId })).status, 409);
+});
+
+test('sheet sync: duplicate codes block pull and push before the first write', async () => {
+  const { syncSheetToWebBatch, pushAllIdeasToSheet } = require('../dist/services/sheetSyncService');
+  const idea = await makeIdea('DUPLICATE', { note: 'original' });
+  const sheet = fakeSheet([['Mã ý tưởng', 'Ghi chú'], ['DUPLICATE', 'one'], [' DUPLICATE ', 'two']]);
+  await assert.rejects(syncSheetToWebBatch({ dryRun: true }), /trùng.*2.*3/i);
+  await assert.rejects(syncSheetToWebBatch(), /trùng.*2.*3/i);
+  await assert.rejects(pushAllIdeasToSheet(), /trùng.*2.*3/i);
+  assert.equal((await Idea.findById(idea._id)).note, 'original');
+  assert.equal(sheet.calls.batchUpdate, 0);
+  assert.equal(sheet.calls.append, 0);
+});
+
+test('sheet preview detects legacy changes without version increments and races while saving', async () => {
+  const { applySheetRowToIdea, syncSheetToWebBatch } = require('../dist/services/sheetSyncService');
+  const idea = await makeIdea('LATE-WRITE', { note: 'initial' });
+  fakeSheet([['Mã ý tưởng', 'Ghi chú'], ['LATE-WRITE', 'sheet']]);
+  const { previewId } = await syncSheetToWebBatch({ dryRun: true });
+  await Idea.updateOne({ _id: idea._id }, { $set: { note: 'legacy edit' } });
+  await assert.rejects(syncSheetToWebBatch({ previewId }), /đã thay đổi/);
+  const snapshot = await Idea.findById(idea._id);
+  await Idea.updateOne({ _id: idea._id }, { $set: { note: 'new edit' }, $inc: { __v: 1 } });
+  const result = await applySheetRowToIdea({ ideaCode: idea.ideaCode, fields: { note: 'sheet' } }, snapshot);
+  assert.equal(result.status, 'invalid');
+  assert.equal((await Idea.findById(idea._id)).note, 'new edit');
+  assert.equal(await IdeaHistory.countDocuments(), 0);
+});
+
+test('sheet batch reports a concurrent write separately from unchanged rows', async t => {
+  const { syncSheetToWebBatch } = require('../dist/services/sheetSyncService');
+  const idea = await makeIdea('RACE', { note: 'initial' });
+  await makeIdea('SAME', { note: 'same' });
+  fakeSheet([['Mã ý tưởng', 'Ghi chú'], ['RACE', 'sheet'], ['SAME', 'same']]);
+  const { previewId } = await syncSheetToWebBatch({ dryRun: true });
+  const save = Idea.findOneAndUpdate.bind(Idea);
+  t.mock.method(Idea, 'findOneAndUpdate', async (...args) => {
+    await Idea.updateOne({ _id: idea._id }, { $set: { note: 'web' }, $inc: { __v: 1 } });
+    return save(...args);
+  });
+  const summary = await syncSheetToWebBatch({ previewId });
+  assert.equal(summary.skippedConflict, 1);
+  assert.equal(summary.unchanged, 1);
+  assert.equal(summary.updated, 0);
+  assert.equal(summary.warningCount, 0);
+  assert.deepEqual(summary.conflictSample, ['RACE']);
+  assert.equal((await Idea.findById(idea._id)).note, 'web');
+  assert.equal(await IdeaHistory.countDocuments(), 0);
+});
+
+test('sheet rewards reject conflicting labels, partial lists and fractional or unsafe payouts', async () => {
+  const { applySheetRowToIdea } = require('../dist/services/sheetSyncService');
+  const stored = ['DA_KHEN_THUONG_20'];
+  const idea = await makeIdea('BAD-PAYOUT', { rewardStatuses: stored, rewardAmount: 50000 });
+  for (const fields of [
+    { rewardStatuses: 'Chờ khen thưởng 50.000đ, Đã khen thưởng 50.000đ' },
+    { rewardStatuses: 'Chờ khen thưởng 20%, không hợp lệ' },
+    { rewardAmount: '5,5' }, { rewardAmount: 1.125 }, { rewardAmount: '9007199254740992' },
+  ]) {
+    const result = await applySheetRowToIdea({ ideaCode: idea.ideaCode, fields });
+    assert.equal(result.status, 'unchanged');
+    assert.ok(result.warnings.length);
+  }
+  const after = await Idea.findById(idea._id).lean();
+  assert.equal(after.rewardAmount, 50000);
+  assert.deepEqual(after.rewardStatuses, stored);
+});
+
+test('configured sheet dates use one order in the race CSV and sync, with ISO unaffected', async t => {
+  const { applySheetRowToIdea } = require('../dist/services/sheetSyncService');
+  const { parseSheetIsoDate } = require('../dist/services/raceDataService');
+  const old = process.env.GSHEET_DATE_ORDER;
+  t.after(() => {
+    if (old === undefined) delete process.env.GSHEET_DATE_ORDER;
+    else process.env.GSHEET_DATE_ORDER = old;
+  });
+  const idea = await makeIdea('DATE-ORDER');
+  for (const [order, expected] of [['DMY', '2026-11-05'], ['MDY', '2026-05-11']]) {
+    process.env.GSHEET_DATE_ORDER = order;
+    assert.equal(parseSheetIsoDate('05/11/2026'), expected);
+    assert.equal(parseSheetIsoDate('2026-11-05'), '2026-11-05');
+    assert.equal(parseSheetIsoDate('2026-02-29'), '');
+    await applySheetRowToIdea({ ideaCode: idea.ideaCode, fields: { signedDate: '05/11/2026' } });
+    assert.equal((await Idea.findById(idea._id)).signedDate.toISOString().slice(0, 10), expected);
+  }
+});
+
 test('bug 1: text from the public form is never sent to the sheet as a formula', async () => {
   const sheet = fakeSheet([['Mã ý tưởng', 'Họ và tên', 'Đơn vị', 'Ý tưởng']]);
   const res = await request('/api/ideas', {
@@ -395,7 +504,9 @@ test('bug 1: text from the public form is never sent to the sheet as a formula',
 
   // Cập nhật dòng đã có cũng phải được vô hiệu hoá
   const created = await Idea.findOne({}).lean();
-  sheet.rows.push([created.ideaCode]);
+  // fakeSheet.appendSheetRows đã ghi dòng đó, không chèn thêm mã trùng.
+  assert.equal(sheet.rows.length, 2);
+  assert.equal(sheet.rows[1][0], created.ideaCode);
   const admin = await login('admin');
   await request(`/api/ideas/${created._id}`, adminHeaders(admin, { method: 'PUT', body: { idea: '@SUM(A1)' } }));
   await waitForPushQueueIdle();
@@ -958,7 +1069,10 @@ test('formula protection: if row-1 formulas cannot be read, nothing is written t
   assert.match(status.runtime.lastPushError, /403/);
 });
 
-test('webhook: requests with a wrong secret count against the rate limit too', async () => {
+test('webhook: requests with a wrong secret count against the rate limit too', async t => {
+  // Keep every request in the same fixed minute even across a wall-clock boundary.
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
   process.env.GSHEET_SYNC_SECRET = 'super-secret-sync-token';
   const max = Number(process.env.GSHEET_SYNC_RATE_LIMIT_PER_MINUTE || 120);
   let last;

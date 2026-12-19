@@ -74,12 +74,34 @@ test('pull asks for confirmation with the previewed counts and only writes when 
   expect(pullButton()).toBeDisabled();
 });
 
+test('confirms only the requested preview and disables a stale preview on conflict', async () => {
+  (api.post as jest.Mock).mockResolvedValueOnce({ data: { message: 'Xem trước', summary: summary({ previewId: 'preview-1' }) } });
+  const onSynced = jest.fn();
+  render(<SheetSyncDialog open onClose={() => {}} onSynced={onSynced} />);
+  fireEvent.click(await screen.findByRole('button', { name: /Xem trước thay đổi từ Sheet/ }));
+  await waitFor(() => expect(pullButton()).toBeEnabled());
+  (api.post as jest.Mock).mockRejectedValueOnce({ response: { status: 409, data: { message: 'Dữ liệu đã đổi' } } });
+  fireEvent.click(pullButton());
+  await screen.findByText('Dữ liệu đã đổi');
+  expect(api.post).toHaveBeenLastCalledWith('/sync/pull-from-sheet', { dryRun: false, previewId: 'preview-1' });
+  expect(pullButton()).toBeDisabled();
+  expect(onSynced).not.toHaveBeenCalled();
+});
+
 test('pull stays disabled when the preview finds nothing to change', async () => {
   (api.post as jest.Mock).mockResolvedValueOnce({ data: { message: 'Xem trước', summary: summary({ updated: 0 }) } });
   render(<SheetSyncDialog open onClose={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: /Xem trước thay đổi từ Sheet/ }));
   await waitFor(() => expect(previewButton()).toBeEnabled());
   expect(pullButton()).toBeDisabled();
+});
+
+test('reports concurrent changes separately from unchanged rows', async () => {
+  (api.get as jest.Mock).mockResolvedValue({ data: status({
+    runtime: { lastBatchPull: summary({ dryRun: false, skippedConflict: 1, conflictSample: ['RACE'] }) },
+  }) });
+  render(<SheetSyncDialog open onClose={() => {}} />);
+  expect(await screen.findByText(/Bỏ qua 1 ý tưởng.*RACE/)).toBeInTheDocument();
 });
 
 test('warns the admin about web changes that have not reached the sheet', async () => {

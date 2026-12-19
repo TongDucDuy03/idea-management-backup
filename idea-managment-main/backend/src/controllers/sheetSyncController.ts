@@ -7,8 +7,10 @@ import {
   countPendingSheetPushes,
   generateAppsScriptTemplate,
   getSyncRuntimeState,
+  indexIdeaCodes,
   markWebhookReceived,
   pushAllIdeasToSheet,
+  SheetPreviewConflict,
   syncSheetToWebBatch,
 } from '../services/sheetSyncService';
 
@@ -22,6 +24,11 @@ export const sheetToWebWebhookHandler = async (req: Request, res: Response) => {
     const editor = typeof body.editor === 'string' && body.editor.trim() ? body.editor.trim() : 'Google Sheet';
 
     if (Array.isArray(body.rows)) {
+      try {
+        indexIdeaCodes(body.rows.map((row: any) => row?.ideaCode));
+      } catch (error) {
+        return res.status(400).json({ success: false, message: (error as Error).message });
+      }
       const results = [];
       for (const row of body.rows) {
         const resItem = await applySheetRowToIdea({
@@ -93,14 +100,18 @@ export const pullFromSheetHandler = async (req: AuthRequest, res: Response) => {
   try {
     const dryRun = Boolean(req.body?.dryRun);
     const actor = req.user?.username ? `Admin (${req.user.username})` : 'Admin Sync';
-    const summary = await syncSheetToWebBatch({ dryRun, actor });
+    const summary = await syncSheetToWebBatch({ dryRun, actor, previewId: req.body?.previewId });
     return res.json({
       message: dryRun
         ? `Xem trước: ${summary.updated} bài cần cập nhật, ${summary.warningCount} cảnh báo định dạng`
-        : `Đã đồng bộ xong: cập nhật ${summary.updated} bài, giữ nguyên ${summary.unchanged} bài`,
+        : `Đã cập nhật ${summary.updated} bài, giữ nguyên ${summary.unchanged} bài` +
+          (summary.skippedConflict ? `, bỏ qua ${summary.skippedConflict} bài do xung đột` : ''),
       summary,
     });
   } catch (error: any) {
+    if (error instanceof SheetPreviewConflict) {
+      return res.status(409).json({ message: error.message });
+    }
     console.error('[SHEET_SYNC] Pull batch error:', error);
     return res.status(400).json({
       message: error?.message || 'Không thể kéo dữ liệu từ Google Sheet',

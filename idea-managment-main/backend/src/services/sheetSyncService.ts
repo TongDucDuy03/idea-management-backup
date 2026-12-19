@@ -1,9 +1,11 @@
 import axios from 'axios';
-import Idea, { IdeaStatus, RewardCalculationMethod, RewardStatus } from '../models/Idea';
+import { createHash } from 'crypto';
+import Idea, { IIdea, IdeaStatus, RewardCalculationMethod, RewardStatus } from '../models/Idea';
+import { hasRewardConflict, isValidVnd, versionFilter } from './ideaIntegrity';
 import SheetPendingDelete from '../models/SheetPendingDelete';
 import { buildActorFromRequest, diffIdeaChanges, recordIdeaHistory } from './ideaHistoryService';
 import { getRaceConfig } from './raceConfigService';
-import { clearRaceDataCache, parseCsv } from './raceDataService';
+import { clearRaceDataCache, parseCsv, parseSheetIsoDate, SheetDateOrder, sheetDateOrder } from './raceDataService';
 import {
   appendSheetRows,
   batchUpdateCells,
@@ -19,6 +21,7 @@ import {
 
 export interface SheetSyncRowResult {
   ideaCode: string;
+  conflict?: boolean;
   status: 'updated' | 'unchanged' | 'not_found' | 'invalid' | 'pending_push';
   updatedFields: string[];
   warnings: string[];
@@ -26,6 +29,8 @@ export interface SheetSyncRowResult {
 }
 
 export interface SheetBatchSyncSummary {
+  previewId?: string;
+  dateOrder?: SheetDateOrder;
   source: 'sheets_api' | 'published_csv';
   dryRun: boolean;
   executedAt: string;
@@ -37,6 +42,8 @@ export interface SheetBatchSyncSummary {
   /** Ý tưởng có thay đổi trên Web chưa lên được Sheet: bỏ qua để không bị ghi đè */
   skippedPendingPush: number;
   pendingPushSample: string[];
+  skippedConflict: number;
+  conflictSample: string[];
   warningCount: number;
   warningsSample: Array<{ ideaCode: string; warnings: string[] }>;
   changesSample: Array<{ ideaCode: string; fields: string[] }>;
@@ -244,41 +251,12 @@ function cleanCellValue(raw: unknown): string {
   return s;
 }
 
-function parseFlexibleSheetDate(rawVal: string): Date | null {
+function parseFlexibleSheetDate(rawVal: string, order: SheetDateOrder): Date | null {
   const s = rawVal.trim();
   if (!s) return null;
 
-  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|T|\s)/);
-  if (iso) {
-    const y = Number(iso[1]);
-    const m = Number(iso[2]);
-    const d = Number(iso[3]);
-    const dt = new Date(Date.UTC(y, m - 1, d));
-    if (dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d) {
-      return dt;
-    }
-    return null;
-  }
-
-  // DD/MM/YYYY or MM/DD/YYYY
-  const slash = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:$|\s)/);
-  if (slash) {
-    const p1 = Number(slash[1]);
-    const p2 = Number(slash[2]);
-    const y = Number(slash[3]);
-    // Prefer DD/MM/YYYY when p1 > 12 or Vietnamese standard format, else check MM/DD/YYYY if p2 > 12
-    let day = p1;
-    let month = p2;
-    if (p2 > 12 && p1 <= 12) {
-      month = p1;
-      day = p2;
-    }
-    const dt = new Date(Date.UTC(y, month - 1, day));
-    if (dt.getUTCFullYear() === y && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day) {
-      return dt;
-    }
-    return null;
-  }
+  const iso = parseSheetIsoDate(s, order);
+  if (iso) return new Date(iso);
 
   // Định dạng ngày kiểu Google Sheets d-mmm-yyyy: "6-Jan-2026", "06 Jan 2026"
   const named = s.match(/^(\d{1,2})[\s/-]+([A-Za-z]+)\.?[\s/,-]+(\d{4})$/);
@@ -348,6 +326,7 @@ export async function applySheetRowToIdea(input: {
   editor?: string;
   sourceLabel?: string;
   dryRun?: boolean;
+  dateOrder?: SheetDateOrder;
   /** Đồng bộ hàng loạt: ô trống được hiểu là "chưa nhập", không xoá dữ liệu Web. */
   skipBlank?: boolean;
   /**
@@ -355,7 +334,7 @@ export async function applySheetRowToIdea(input: {
    * dấu "Đã ký" nhưng chưa ghi ngày: điền ngày hôm nay, không ghi đè ngày đã có.
    */
   fillIfEmpty?: Record<string, any>;
-}): Promise<SheetSyncRowResult> {
+}, snapshot?: IIdea | null): Promise<SheetSyncRowResult> {
   const ideaCode = String(input.ideaCode ?? '').trim();
   if (!ideaCode) {
     return {
@@ -367,7 +346,7 @@ export async function applySheetRowToIdea(input: {
     };
   }
 
-  const existing = await Idea.findOne({ ideaCode });
+  const existing = snapshot === undefined ? await Idea.findOne({ ideaCode }) : snapshot;
   if (!existing) {
     return {
       ideaCode,
@@ -489,7 +468,11 @@ export async function applySheetRowToIdea(input: {
             nextList.push(found);
           }
         }
-        if (hasInvalid && nextList.length === 0) continue;
+        if (hasInvalid) continue;
+        if (nextList.length === 0 || hasRewardConflict(nextList)) {
+          warnings.push('Tình trạng khen thưởng trống hoặc mâu thuẫn trong cùng nhóm');
+          continue;
+        }
       }
       const prevSorted = [...(existing.rewardStatuses || [])].sort().join(',');
       const nextSorted = [...nextList].sort().join(',');
@@ -507,8 +490,8 @@ export async function applySheetRowToIdea(input: {
         }
         continue;
       }
-      const num = parseSheetNumber(cleaned);
-      if (num === null || !Number.isFinite(num) || num < 0) {
+      const num = typeof rawVal === 'number' ? rawVal : parseSheetNumber(cleaned);
+      if (num === null || !Number.isFinite(num) || num < 0 || (field === 'rewardAmount' && !isValidVnd(num))) {
         warnings.push(`Giá trị số không hợp lệ ở ${field}: "${cleaned}"`);
       } else if (num !== Number((existing as any)[field] || 0)) {
         updateData[field] = num;
@@ -524,7 +507,7 @@ export async function applySheetRowToIdea(input: {
         }
         continue;
       }
-      const parsedDate = parseFlexibleSheetDate(cleaned);
+      const parsedDate = parseFlexibleSheetDate(cleaned, input.dateOrder ?? sheetDateOrder('sheets_api'));
       if (!parsedDate) {
         warnings.push(`Ngày không đúng định dạng (DD/MM/YYYY hoặc YYYY-MM-DD) ở ${field}: "${cleaned}"`);
       } else {
@@ -618,7 +601,19 @@ export async function applySheetRowToIdea(input: {
     if (Object.keys(unsetFields).length > 0) {
       updateQuery.$unset = unsetFields;
     }
-    await Idea.findByIdAndUpdate(existing._id, updateQuery, { new: true, runValidators: true });
+    const saved = await Idea.findOneAndUpdate(
+      {
+        _id: existing._id,
+        ...versionFilter(existing.get('__v') || 0),
+        ...(isSheetsWriteConfigured() ? { sheetPushPendingAt: null } : {}),
+      },
+      { ...updateQuery, $inc: { __v: 1 } },
+      { new: true, runValidators: true }
+    );
+    if (!saved) {
+      const message = 'Web vừa thay đổi, bỏ qua dòng này. Hãy xem trước và đồng bộ lại.';
+      return { ideaCode, status: 'invalid', conflict: true, updatedFields: [], warnings: [message], message };
+    }
     clearRaceDataCache();
 
     await recordIdeaHistory({
@@ -734,6 +729,20 @@ function buildRowUpdates(
   return updates;
 }
 
+/** Reject before any write rather than choosing the first or last duplicate. */
+export function indexIdeaCodes(codes: unknown[], firstRow = 1): Map<string, number> {
+  const index = new Map<string, number>();
+  codes.forEach((value, i) => {
+    const code = String(value ?? '').trim();
+    if (!code) return;
+    if (index.has(code)) {
+      throw new Error(`Trùng mã ý tưởng ${code} ở dòng ${index.get(code)} và ${i + firstRow}. Không có dòng nào được ghi.`);
+    }
+    index.set(code, i + firstRow);
+  });
+  return index;
+}
+
 /**
  * Ghi một loạt ý tưởng sang Sheet với số lần gọi API tối thiểu: đọc Sheet 1 lần,
  * cập nhật mọi dòng đã có trong 1 lần, thêm mọi dòng mới trong 1 lần.
@@ -768,11 +777,7 @@ async function writeIdeasToSheet(
     throw new Error('Google Sheet không có cột "Mã ý tưởng" ở dòng tiêu đề 1');
   }
 
-  const rowMap = new Map<string, number>();
-  for (let i = 1; i < rows.length; i += 1) {
-    const code = String(rows[i]?.[codeColIdx] ?? '').trim();
-    if (code && !rowMap.has(code)) rowMap.set(code, i + 1); // 1-based Sheets row index
-  }
+  const rowMap = indexIdeaCodes(rows.slice(1).map(row => row[codeColIdx]), 2);
 
   const syncStamp = `✓ Web ${formatVnNowLabel()}`;
   const updates: SheetCellUpdate[] = [];
@@ -1026,9 +1031,16 @@ export async function pushAllIdeasToSheet(): Promise<{
   });
 }
 
+export class SheetPreviewConflict extends Error {
+  constructor() {
+    super('Dữ liệu trên Sheet hoặc Web đã thay đổi. Hãy xem trước lại trước khi đồng bộ.');
+  }
+}
+
 export async function syncSheetToWebBatch(options?: {
   dryRun?: boolean;
   actor?: string;
+  previewId?: string;
 }): Promise<SheetBatchSyncSummary> {
   const dryRun = Boolean(options?.dryRun);
   let rows: string[][] = [];
@@ -1059,6 +1071,7 @@ export async function syncSheetToWebBatch(options?: {
   }
 
   if (rows.length < 2) {
+    if (options?.previewId !== undefined) throw new SheetPreviewConflict();
     const emptySummary: SheetBatchSyncSummary = {
       source,
       dryRun,
@@ -1070,11 +1083,13 @@ export async function syncSheetToWebBatch(options?: {
       notFoundInDb: 0,
       skippedPendingPush: 0,
       pendingPushSample: [],
+      skippedConflict: 0,
+      conflictSample: [],
       warningCount: 0,
       warningsSample: [],
       changesSample: [],
     };
-    lastSyncState.lastBatchPull = emptySummary;
+    if (!dryRun) lastSyncState.lastBatchPull = emptySummary;
     return emptySummary;
   }
 
@@ -1093,12 +1108,33 @@ export async function syncSheetToWebBatch(options?: {
     }
   });
 
+  // Use the same immutable snapshot for comparison and per-row optimistic updates.
+  // Hash mapped values too: older writers might not increment the version.
+  const dateOrder = sheetDateOrder(source);
+  const codes = indexIdeaCodes(rows.slice(1).map(row => row[idxId]), 2);
+  const records = await Idea.find({ ideaCode: { $in: [...codes.keys()] } })
+    .select('-beforeImage -afterImage');
+  const byCode = new Map(records.map(idea => [idea.ideaCode, idea]));
+  const digest = createHash('sha256').update(JSON.stringify([source, dateOrder, options?.actor]));
+  for (const [code, rowNumber] of codes) {
+    const record = byCode.get(code);
+    const row = rows[rowNumber - 1];
+    const cells = Array.from(colIndexByField, ([key, i]) => [key, row[i], record?.get(key)]);
+    digest.update(JSON.stringify([code, cells, record?._id, record?.__v, record?.sheetPushPendingAt]));
+  }
+  const previewId = digest.digest('hex');
+  if (options?.previewId !== undefined && options.previewId !== previewId) {
+    throw new SheetPreviewConflict();
+  }
+
   let matched = 0;
   let updated = 0;
   let unchanged = 0;
   let notFoundInDb = 0;
   let skippedPendingPush = 0;
   const pendingPushSample: string[] = [];
+  let skippedConflict = 0;
+  const conflictSample: string[] = [];
   let warningCount = 0;
   const warningsSample: Array<{ ideaCode: string; warnings: string[] }> = [];
   const changesSample: Array<{ ideaCode: string; fields: string[] }> = [];
@@ -1121,9 +1157,16 @@ export async function syncSheetToWebBatch(options?: {
       editor: options?.actor || 'Google Sheet Batch',
       sourceLabel: 'Đồng bộ hàng loạt từ Google Sheet',
       dryRun,
+      dateOrder,
       skipBlank: true,
-    });
+    }, byCode.get(ideaCode) ?? null);
 
+    if (result.conflict) {
+      matched += 1;
+      skippedConflict += 1;
+      if (conflictSample.length < 30) conflictSample.push(ideaCode);
+      continue;
+    }
     if (result.status === 'not_found') {
       notFoundInDb += 1;
     } else if (result.status === 'pending_push') {
@@ -1151,6 +1194,8 @@ export async function syncSheetToWebBatch(options?: {
   }
 
   const summary: SheetBatchSyncSummary = {
+    ...(dryRun ? { previewId } : {}),
+    dateOrder,
     source,
     dryRun,
     executedAt: new Date().toISOString(),
@@ -1161,6 +1206,8 @@ export async function syncSheetToWebBatch(options?: {
     notFoundInDb,
     skippedPendingPush,
     pendingPushSample,
+    skippedConflict,
+    conflictSample,
     warningCount,
     warningsSample,
     changesSample,

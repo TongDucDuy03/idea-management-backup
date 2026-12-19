@@ -157,7 +157,20 @@ function toIsoDateString(y: number, m: number, d: number): string {
   return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-export function parseSheetIsoDate(val?: string | null): string {
+export type SheetDateOrder = 'DMY' | 'MDY';
+
+/** CSV keeps the historical US default. Both CSV consumers must agree. */
+export function sheetDateOrder(source: 'published_csv' | 'sheets_api'): SheetDateOrder {
+  const order = process.env.GSHEET_DATE_ORDER?.trim().toUpperCase();
+  if (!order) return source === 'published_csv' ? 'MDY' : 'DMY';
+  if (order === 'DMY' || order === 'MDY') return order;
+  throw new Error('GSHEET_DATE_ORDER phải là DMY hoặc MDY');
+}
+
+export function parseSheetIsoDate(
+  val?: string | null,
+  order: SheetDateOrder = sheetDateOrder('published_csv')
+): string {
   const s = String(val ?? '').trim();
   if (!s) return '';
 
@@ -171,24 +184,18 @@ export function parseSheetIsoDate(val?: string | null): string {
     return '';
   }
 
-  // Slash or hyphen separated: MM/DD/YYYY (US-locale Google Sheets first) or DD/MM/YYYY fallback
+  // Resolve ambiguous dates using the source order; only fall back for unambiguous dates.
   const partsMatch = s.match(
     /^(\d{1,2})([/-])(\d{1,2})\2(\d{4})(?:$|\s+\d{1,2}:\d{2}(?::\d{2})?)/
   );
   if (!partsMatch) return '';
 
   const p1 = Number(partsMatch[1]);
-  const sep = partsMatch[2];
   const p2 = Number(partsMatch[3]);
   const y = Number(partsMatch[4]);
-
-  // Match build_race_data.py order: MM/DD/YYYY and MM-DD-YYYY tried before DD/MM/YYYY
-  if (isValidCalendarDate(y, p1, p2)) {
-    return toIsoDateString(y, p1, p2);
-  }
-  if (sep === '/' && isValidCalendarDate(y, p2, p1)) {
-    return toIsoDateString(y, p2, p1);
-  }
+  const [m, d] = order === 'MDY' ? [p1, p2] : [p2, p1];
+  if (isValidCalendarDate(y, m, d)) return toIsoDateString(y, m, d);
+  if (isValidCalendarDate(y, d, m)) return toIsoDateString(y, d, m);
   return '';
 }
 
@@ -469,7 +476,7 @@ export async function fetchRaceDataFromGoogleSheet(
       : Number(process.env.RACE_GSHEET_CACHE_TTL_MS);
   const ttlMs = Number.isFinite(ttlRaw) && ttlRaw >= 0 ? ttlRaw : 120000;
   const nowMs = Date.now();
-  const cacheKey = `${csvUrl}|${config.updatedAt || 'default'}`;
+  const cacheKey = `${csvUrl}|${config.updatedAt || 'default'}|${sheetDateOrder('published_csv')}`;
 
   if (
     !forceRefresh &&
