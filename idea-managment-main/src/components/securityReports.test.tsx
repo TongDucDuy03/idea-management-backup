@@ -46,9 +46,12 @@ afterEach(() => { cleanup(); jest.restoreAllMocks(); jest.clearAllMocks(); });
 async function assertSafeReport() {
   await waitFor(() => expect(captured).toBeDefined(), { timeout: 5000 });
   expect(captured!.textContent).toContain(payload);
+  // Inspect the detached PDF clone: executable attributes have no accessible role.
+  /* eslint-disable testing-library/no-node-access */
   expect(captured!.querySelector('[onerror], [onload], script, iframe')).toBeNull();
   expect(captured!.querySelector('img[src="x"]')).toBeNull();
   expect(captured!.querySelector('img[src^="javascript:"]')).toBeNull();
+  /* eslint-enable testing-library/no-node-access */
 }
 
 test('A3LayoutEditor treats stored fields as text and rejects malicious image attributes', async () => {
@@ -81,6 +84,7 @@ test('plain text roundtrips through HTML without double encoding or executable e
   const value = '&lt;existing&gt; <svg onload="alert(1)"> "quotes" \' Tiếng Việt\nDòng hai';
   element.innerHTML = escapeHtml(value);
   expect(element.textContent).toBe(value);
+  // eslint-disable-next-line testing-library/no-node-access -- assert no element was parsed from escaped HTML
   expect(element.children.length).toBe(0);
 });
 
