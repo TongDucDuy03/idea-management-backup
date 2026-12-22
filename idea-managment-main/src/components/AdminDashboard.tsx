@@ -41,6 +41,7 @@ import {
   Tab,
   InputAdornment,
   Chip,
+  Snackbar,
 } from '@mui/material';
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import {
@@ -88,8 +89,11 @@ import { loadDashboardIdeas } from '../utils/dashboardIdeas';
 import {
   parseCleanIdeaPreview,
   formatCleanIdeaDetailText,
+  formatVietnamDate,
+  formatVietnamDateTime,
   toVietnamDateStr,
 } from '../utils/ideaTextParser';
+import { escapeSpreadsheetFormula, formatNullableVnd, hasNumericValue } from '../utils/excelExport';
 
 // ==========================================
 // Module-level Constants & Pure Helpers
@@ -1164,6 +1168,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
 
   const [colMenuAnchor, setColMenuAnchor] = useState<null | HTMLElement>(null);
   const [toolsMenuAnchor, setToolsMenuAnchor] = useState<null | HTMLElement>(null);
+  const [toast, setToast] = useState<{ open: boolean; severity: 'warning' | 'error' | 'success'; message: string }>({
+    open: false,
+    severity: 'warning',
+    message: '',
+  });
   const isColMenuOpen = Boolean(colMenuAnchor);
 
   const openColMenu = (e: React.MouseEvent<HTMLElement>) => {
@@ -1402,7 +1411,18 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
     setIdeas(rows => rows.map(row => row._id === id ? data : row));
     setSelectedIdeaForDetail(row => row?._id === id ? data : row);
     setHistoryRefreshKey(key => key + 1);
+    setError('');
   }, [fetchIdeas]);
+
+  const showActionError = useCallback((err: any, fallback: string) => {
+    const status = err?.response?.status;
+    const message = err?.response?.data?.message || fallback;
+    setToast({
+      open: true,
+      severity: status === 409 ? 'warning' : 'error',
+      message,
+    });
+  }, []);
 
   const handleRewardCalculationMethodChange = useCallback(
     async (id: string, method: RewardCalculationMethod | undefined) => {
@@ -1414,11 +1434,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           clearSession();
           navigate('/login');
         } else {
-          setError('Không thể cập nhật phương thức tính thưởng');
+          showActionError(err, 'Không thể cập nhật phương thức tính thưởng');
         }
       }
     },
-    [isViewOnly, updateInline, navigate]
+    [isViewOnly, updateInline, navigate, showActionError]
   );
 
   const updateStatus = useCallback(
@@ -1434,11 +1454,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           clearSession();
           navigate('/login');
         } else {
-          setError('Không thể cập nhật trạng thái');
+          showActionError(err, 'Không thể cập nhật trạng thái');
         }
       }
     },
-    [updateInline, navigate]
+    [updateInline, navigate, showActionError]
   );
 
   const handleStatusChange = useCallback(
@@ -1526,11 +1546,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           clearSession();
           navigate('/login');
         } else {
-          setError('Không thể cập nhật tình trạng khen thưởng');
+          showActionError(err, 'Không thể cập nhật tình trạng khen thưởng');
         }
       }
     },
-    [isViewOnly, updateInline, navigate]
+    [isViewOnly, updateInline, navigate, showActionError]
   );
 
   const handleImplementationStatusChange = useCallback(
@@ -1543,11 +1563,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           clearSession();
           navigate('/login');
         } else {
-          setError('Không thể cập nhật trạng thái triển khai');
+          showActionError(err, 'Không thể cập nhật trạng thái triển khai');
         }
       }
     },
-    [isViewOnly, updateInline, navigate]
+    [isViewOnly, updateInline, navigate, showActionError]
   );
 
   const handleDelete = useCallback(
@@ -1564,12 +1584,12 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
             navigate('/login');
           } else {
             if (err.response?.status === 409) void fetchIdeas();
-            setError(err.response?.data?.message || 'Không thể xóa ý tưởng');
+            showActionError(err, 'Không thể xóa ý tưởng');
           }
         }
       }
     },
-    [isViewOnly, fetchIdeas, navigate]
+    [isViewOnly, fetchIdeas, navigate, showActionError]
   );
 
   const handleEdit = useCallback(
@@ -1589,6 +1609,15 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
     setIsDialogOpen(true);
   }, [isViewOnly]);
 
+  const fetchLatestByCode = useCallback(async (ideaCode: string): Promise<Idea | null> => {
+    try {
+      const { data } = await api.get<Idea>(`/ideas/detail/code/${encodeURIComponent(ideaCode)}`);
+      return data || null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const handleSave = async (ideaData: Partial<Idea>) => {
     if (isViewOnly) return;
     try {
@@ -1597,14 +1626,17 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
       } else {
         await api.post('/ideas/admin', ideaData);
       }
+      setError('');
       fetchIdeas();
       setIsDialogOpen(false);
     } catch (err: any) {
       if (err.response?.status === 401) {
         clearSession();
         navigate('/login');
+      } else if (err.response?.status === 409 || err.response?.status === 404) {
+        // Refresh table in background; IdeaDialog renders the conflict comparison directly.
+        void fetchIdeas();
       } else {
-        if (err.response?.status === 409) void fetchIdeas();
         setError(err.response?.data?.message || 'Không thể lưu ý tưởng');
       }
       throw err;
@@ -1921,9 +1953,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                   mt: 0.25,
                 }}
               >
-                {row.submissionDate
-                  ? new Date(row.submissionDate).toLocaleDateString('vi-VN')
-                  : '—'}
+                {formatVietnamDate(row.submissionDate)}
               </Typography>
             </Box>
           );
@@ -2070,7 +2100,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                 }}
               >
                 Hạn:{' '}
-                {expectedDate ? new Date(expectedDate).toLocaleDateString('vi-VN') : 'Chưa đặt'}
+                {expectedDate ? formatVietnamDate(expectedDate) : 'Chưa đặt'}
               </Typography>
             </Box>
           );
@@ -2522,7 +2552,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         headerAlign: 'left',
         valueGetter: (params) => {
           if (!params.value) return '';
-          return new Date(params.value).toLocaleString('vi-VN');
+          return formatVietnamDateTime(params.value, { withSeconds: true, fallback: '' });
         },
       },
       {
@@ -2591,7 +2621,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            {params.value ? Number(params.value).toLocaleString('vi-VN') : '0'}
+            {formatNullableVnd(params.value)}
           </Typography>
         ),
       },
@@ -2613,7 +2643,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            {params.value ? Number(params.value).toLocaleString('vi-VN') : '0'}
+            {formatNullableVnd(params.value)}
           </Typography>
         ),
       },
@@ -2640,9 +2670,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                 fontVariantNumeric: 'tabular-nums',
               }}
             >
-              {val
-                ? new Date(val).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
-                : '—'}
+              {formatVietnamDateTime(val, { withSeconds: true })}
             </Typography>
           );
         },
@@ -2683,7 +2711,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         headerAlign: 'left',
         valueGetter: (params) => {
           if (!params.value) return '';
-          return new Date(params.value).toLocaleDateString('vi-VN');
+          return formatVietnamDate(params.value, '');
         },
         renderCell: (params) => {
           const val = (params.row as any).expectedCompletionDate;
@@ -2692,7 +2720,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
               variant="body2"
               sx={{ fontSize: '0.8125rem', color: '#334155', fontVariantNumeric: 'tabular-nums' }}
             >
-              {val ? new Date(val).toLocaleDateString('vi-VN') : '—'}
+              {formatVietnamDate(val)}
             </Typography>
           );
         },
@@ -2926,7 +2954,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           const method = (idea as any)[field] as RewardCalculationMethod | undefined;
           row[displayName] = method ? RewardCalculationMethodLabels[method] : '';
         } else {
-          row[displayName] = (idea as any)[field] ?? '';
+          row[displayName] = escapeSpreadsheetFormula((idea as any)[field] ?? '');
         }
       });
 
@@ -2996,7 +3024,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           const method = (idea as any)[field] as RewardCalculationMethod | undefined;
           row[displayName] = method ? RewardCalculationMethodLabels[method] : '';
         } else {
-          row[displayName] = (idea as any)[field] || '-';
+          row[displayName] = escapeSpreadsheetFormula((idea as any)[field] ?? '');
         }
       });
 
@@ -4862,9 +4890,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                                     component="span"
                                     sx={{ color: '#64748B', fontVariantNumeric: 'tabular-nums' }}
                                   >
-                                    {idea.submissionDate
-                                      ? new Date(idea.submissionDate).toLocaleDateString('vi-VN')
-                                      : '—'}
+                                    {formatVietnamDate(idea.submissionDate)}
                                   </Box>
                                 </Typography>
 
@@ -5099,8 +5125,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                                     whiteSpace: 'nowrap',
                                   }}
                                 >
-                                  {(idea as any).benefitValue > 0
-                                    ? `${(idea as any).benefitValue.toLocaleString('vi-VN')}\u00A0đ`
+                                  {hasNumericValue((idea as any).benefitValue)
+                                    ? formatNullableVnd((idea as any).benefitValue, true)
                                     : '—'}
                                 </TableCell>
                               )}
@@ -5112,8 +5138,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                                     whiteSpace: 'nowrap',
                                   }}
                                 >
-                                  {(idea as any).rewardAmount > 0
-                                    ? `${(idea as any).rewardAmount.toLocaleString('vi-VN')}\u00A0đ`
+                                  {hasNumericValue((idea as any).rewardAmount)
+                                    ? formatNullableVnd((idea as any).rewardAmount, true)
                                     : '—'}
                                 </TableCell>
                               )}
@@ -5425,16 +5451,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                             ? ` bởi ${selectedIdeaForDetail.updatedBy}`
                             : ''}
                           {selectedIdeaForDetail.updatedAt
-                            ? ` lúc ${new Date(selectedIdeaForDetail.updatedAt).toLocaleString(
-                              'vi-VN',
-                              {
-                                day: '2-digit',
-                                month: '2-digit',
-                                year: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              }
-                            )}`
+                            ? ` lúc ${formatVietnamDateTime(selectedIdeaForDetail.updatedAt)}`
                             : ''}
                         </Typography>
                       )}
@@ -5570,11 +5587,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                           fontVariantNumeric: 'tabular-nums',
                         }}
                       >
-                        {selectedIdeaForDetail.submissionDate
-                          ? new Date(selectedIdeaForDetail.submissionDate).toLocaleDateString(
-                            'vi-VN'
-                          )
-                          : '—'}
+                        {formatVietnamDate(selectedIdeaForDetail.submissionDate)}
                       </Typography>
                     </Box>
                   </AccordionDetails>
@@ -5753,10 +5766,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                                 mt: 0.25,
                               }}
                             >
-                              {((selectedIdeaForDetail as any).benefitValue || 0).toLocaleString(
-                                'vi-VN'
-                              )}
-                              {'\u00A0đ'}
+                              {formatNullableVnd((selectedIdeaForDetail as any).benefitValue, true)}
                             </Typography>
                           </Grid>
                           <Grid item xs={6}>
@@ -5772,10 +5782,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                                 mt: 0.25,
                               }}
                             >
-                              {((selectedIdeaForDetail as any).rewardAmount || 0).toLocaleString(
-                                'vi-VN'
-                              )}
-                              {'\u00A0đ'}
+                              {formatNullableVnd((selectedIdeaForDetail as any).rewardAmount, true)}
                             </Typography>
                           </Grid>
                         </>
@@ -5843,7 +5850,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                               }}
                             >
                               {(selectedIdeaForDetail as any).signedDate
-                                ? new Date((selectedIdeaForDetail as any).signedDate).toLocaleDateString('vi-VN')
+                                ? formatVietnamDate((selectedIdeaForDetail as any).signedDate)
                                 : '—'}
                             </Typography>
                           </Grid>
@@ -5861,7 +5868,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                             >
                               {(selectedIdeaForDetail as any).fbPosted ? 'Đã đăng Facebook' : 'Chưa đăng'}
                               {(selectedIdeaForDetail as any).fbPostedDate
-                                ? ` (${new Date((selectedIdeaForDetail as any).fbPostedDate).toLocaleDateString('vi-VN')})`
+                                ? ` (${formatVietnamDate((selectedIdeaForDetail as any).fbPostedDate)})`
                                 : ''}
                               {typeof (selectedIdeaForDetail as any).fbPostUrl === 'string' &&
                               /^https?:\/\//i.test((selectedIdeaForDetail as any).fbPostUrl) && (
@@ -5941,9 +5948,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
                           }}
                         >
                           {(selectedIdeaForDetail as any).expectedCompletionDate
-                            ? new Date(
-                              (selectedIdeaForDetail as any).expectedCompletionDate
-                            ).toLocaleDateString('vi-VN')
+                            ? formatVietnamDate((selectedIdeaForDetail as any).expectedCompletionDate)
                             : '—'}
                         </Typography>
                       </Grid>
@@ -6052,9 +6057,26 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
         open={isDialogOpen}
         onClose={() => setIsDialogOpen(false)}
         onSave={handleSave}
+        onFetchLatestByCode={fetchLatestByCode}
         idea={selectedIdea || undefined}
         isEdit={isEditMode}
       />
+      <Snackbar
+        open={toast.open}
+        autoHideDuration={toast.severity === 'warning' ? 8000 : 6000}
+        onClose={() => setToast((prev) => ({ ...prev, open: false }))}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        sx={{ zIndex: (theme) => theme.zIndex.modal + 10 }}
+      >
+        <Alert
+          severity={toast.severity}
+          variant="filled"
+          onClose={() => setToast((prev) => ({ ...prev, open: false }))}
+          sx={{ width: '100%', maxWidth: 460 }}
+        >
+          {toast.message}
+        </Alert>
+      </Snackbar>
       <ExportReportDialog
         open={isExportDialogOpen}
         onClose={() => setIsExportDialogOpen(false)}

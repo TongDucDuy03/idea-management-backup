@@ -430,3 +430,191 @@ test('editing a note preserves raw paragraphs and admin cannot submit a blank id
   await expect(dialog).toHaveCount(0);
   expect((await dataRows(page)).find(row => row._id === created._id)).toMatchObject({idea:raw,note:'Chỉ sửa ghi chú'});
 });
+
+test('E2E-01 two-tab 409 conflict preserves draft and rebases without auto-submit; no-op save skips 409', async ({ page, context }) => {
+  const page2 = await context.newPage();
+  const errors2 = [];
+  page2.on('pageerror', error => errors2.push(error.message));
+  try {
+    await login(page);
+    await page2.goto('/admin');
+    await expect(page2.getByRole('grid')).toBeVisible();
+
+    const dialog1 = await editRow(page, 'E2E-A3');
+    const dialog2 = await editRow(page2, 'E2E-A3');
+
+    // Tab 1 saves first -> bumps __v
+    await dialog1.getByLabel('Ghi chú', { exact: true }).fill('Sửa từ tab 1');
+    await dialog1.getByRole('button', { name: 'Cập nhật', exact: true }).click();
+    await expect(dialog1).toHaveCount(0);
+
+    // No-op reopen & save must succeed without bumping __v
+    const versionAfterTab1 = (await dataRows(page)).find(r => r.ideaCode === 'E2E-A3').__v;
+    const noopDialog = await editRow(page, 'E2E-A3');
+    await noopDialog.getByRole('button', { name: 'Cập nhật', exact: true }).click();
+    await expect(noopDialog).toHaveCount(0);
+    expect((await dataRows(page)).find(r => r.ideaCode === 'E2E-A3').__v).toBe(versionAfterTab1);
+
+    // Tab 2 saves stale draft -> 409, keeps draft, rebases without auto-submit
+    await dialog2.getByLabel('Ghi chú', { exact: true }).fill('Bản nháp từ tab 2');
+    await dialog2.getByRole('button', { name: 'Cập nhật', exact: true }).click();
+    await expect(dialog2.getByText(/Xung đột phiên bản/)).toBeVisible();
+    await expect(dialog2.getByLabel('Ghi chú', { exact: true })).toHaveValue('Bản nháp từ tab 2');
+
+    await dialog2.getByRole('button', { name: /Nạp bản mới & giữ nội dung tôi sửa/ }).click();
+    await expect(dialog2).toBeVisible();
+    await expect(dialog2.getByLabel('Ghi chú', { exact: true })).toHaveValue('Bản nháp từ tab 2');
+    expect((await dataRows(page)).find(r => r.ideaCode === 'E2E-A3').note).toBe('Sửa từ tab 1');
+
+    await dialog2.getByRole('button', { name: new RegExp(`Lưu với phiên bản v${versionAfterTab1}`) }).click();
+    await expect(dialog2).toHaveCount(0);
+    expect((await dataRows(page)).find(r => r.ideaCode === 'E2E-A3').note).toBe('Bản nháp từ tab 2');
+    expect(errors2).toEqual([]);
+  } finally {
+    await page2.close();
+  }
+});
+
+test('E2E-02 IdeaDialog clears money and calculation method to null/unset and rejects corrupt images cleanly', async ({ page }) => {
+  await login(page);
+  const dialog = await editRow(page, 'E2E-A3');
+  await dialog.getByRole('tab', { name: 'Hình ảnh', exact: true }).click();
+  await dialog.locator('input[type=file]').first().setInputFiles({
+    name: 'corrupt.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('not-a-valid-image'),
+  });
+  await expect(dialog.getByText(/Tệp ảnh bị hỏng/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Cập nhật', exact: true })).toBeEnabled();
+
+  await dialog.getByRole('tab', { name: 'Khen thưởng', exact: true }).click();
+  await dialog.getByLabel('Giá trị làm lợi (VND)').fill('');
+  await dialog.getByLabel('Tiền thưởng (VND)').fill('');
+  await dialog.getByLabel('Phương thức tính thưởng').click();
+  await page.getByRole('option', { name: /Chưa áp dụng/ }).click();
+  await dialog.getByRole('button', { name: 'Cập nhật', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  const updated = (await dataRows(page)).find(r => r.ideaCode === 'E2E-A3');
+  expect(updated.benefitValue).toBeNull();
+  expect(updated.rewardAmount).toBeNull();
+  expect(updated.rewardCalculationMethod).toBeUndefined();
+});
+
+test('E2E-03 cursor pagination loads more than 1000 records across admin, admin-view and statistics-view', async ({ page, request }) => {
+  expect((await request.post('/__test/seed-bulk', { data: { count: 1050 } })).ok()).toBeTruthy();
+  await login(page);
+  await expect(page.getByText('1052 ý tưởng')).toBeVisible();
+  await page.goto('/admin-view');
+  await expect(page.getByText('1052 ý tưởng')).toBeVisible();
+  await page.goto('/statistics-view');
+  await expect(page.getByRole('heading', { name: 'Dashboard Thống kê', exact: true })).toBeVisible();
+  await expect(page.getByText(/1[.,]?052/).first()).toBeVisible();
+});
+
+test('E2E-04 Excel export preserves Vietnamese bullets, neutralizes formulas and view-only avoids dash placeholders', async ({ page }) => {
+  await login(page);
+  const me = await (await page.request.get('/api/auth/session')).json();
+  const csrfHeaders = { 'X-CSRF-Token': me.csrfToken, Origin: 'http://127.0.0.1:4173' };
+  const rowsBefore = await dataRows(page);
+  const a3 = rowsBefore.find(r => r.ideaCode === 'E2E-A3');
+  const nw = rowsBefore.find(r => r.ideaCode === 'E2E-NEW');
+  const bulletNote = '- Giảm thời gian chờ\n+ Tăng hiệu suất';
+  expect((await page.request.put('/api/ideas/' + a3._id, {
+    headers: csrfHeaders,
+    data: { note: bulletNote, solution: '=1+1' },
+  })).ok()).toBeTruthy();
+  expect((await page.request.put('/api/ideas/' + nw._id, {
+    headers: csrfHeaders,
+    data: { note: '' },
+  })).ok()).toBeTruthy();
+
+  await page.reload();
+  await page.getByRole('group', { name: 'Chế độ hiển thị bảng ý tưởng' }).getByRole('button', { name: 'Toàn bộ', exact: true }).click();
+  const pendingAdmin = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Xuất Excel', exact: true }).click();
+  const adminFile = await pendingAdmin;
+  const adminBuf = await fs.readFile(await adminFile.path());
+  const adminBook = XLSX.read(adminBuf, { type: 'buffer' });
+  const adminRows = XLSX.utils.sheet_to_json(adminBook.Sheets[adminBook.SheetNames[0]]);
+  const exportedA3 = adminRows.find(r => r['Mã ý tưởng'] === 'E2E-A3');
+  expect(exportedA3['Ghi chú']).toBe(bulletNote);
+  expect(exportedA3['Thực trạng']).toBe("'=1+1");
+
+  // Re-import round-trip must have 0 errors
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  const importDlg = page.getByRole('dialog');
+  await importDlg.locator('input[type=file]').setInputFiles({
+    name: adminFile.suggestedFilename(),
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: adminBuf,
+  });
+  await expect(importDlg.getByText(/Lỗi 0/)).toBeVisible();
+  await importDlg.getByRole('button', { name: 'Hủy', exact: true }).click();
+
+  // View-only export leaves empty note blank rather than "-"
+  await page.goto('/admin-view');
+  const pendingView = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Xuất Excel', exact: true }).click();
+  const viewBuf = await fs.readFile(await (await pendingView).path());
+  const viewBook = XLSX.read(viewBuf, { type: 'buffer' });
+  const viewRows = XLSX.utils.sheet_to_json(viewBook.Sheets[viewBook.SheetNames[0]], { defval: '' });
+  const exportedNew = viewRows.find(r => r['Mã ý tưởng'] === 'E2E-NEW');
+  expect(exportedNew['Ghi chú']).toBe('');
+});
+
+test('E2E-05 SheetSyncDialog enforces previewId, recovers from stale 409 and keeps pullSummary visible', async ({ page, request }) => {
+  expect((await request.post('/__test/mock-sheet', {
+    data: { rows: [['Mã ý tưởng', 'Ghi chú'], ['E2E-A3', 'Ghi chú từ Sheet 1']] },
+  })).ok()).toBeTruthy();
+
+  await login(page);
+  await page.getByRole('button', { name: 'Đồng bộ Sheet', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const previewBtn = dialog.getByRole('button', { name: /Xem trước thay đổi từ Sheet/ });
+  const pullBtn = dialog.getByRole('button', { name: /Kéo cập nhật từ Sheet về Web/ });
+
+  await expect(pullBtn).toBeDisabled();
+  await previewBtn.click();
+  await expect(pullBtn).toBeEnabled();
+
+  // Make preview stale by updating sheet before pulling
+  expect((await request.post('/__test/mock-sheet', {
+    data: { rows: [['Mã ý tưởng', 'Ghi chú'], ['E2E-A3', 'Ghi chú từ Sheet 2']] },
+  })).ok()).toBeTruthy();
+  page.once('dialog', d => d.accept());
+  await pullBtn.click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(pullBtn).toBeDisabled();
+
+  // Re-preview and pull cleanly
+  await previewBtn.click();
+  await expect(pullBtn).toBeEnabled();
+  page.once('dialog', d => d.accept());
+  await pullBtn.click();
+  await expect(dialog.getByText(/Kết quả đồng bộ gần nhất/)).toBeVisible();
+  await expect(dialog.getByText(/Thay đổi: 1/)).toBeVisible();
+  expect((await dataRows(page)).find(r => r.ideaCode === 'E2E-A3').note).toBe('Ghi chú từ Sheet 2');
+});
+
+test.describe('E2E-06 UTC browser timezone displays Vietnam date/time consistently', () => {
+  test.use({ timezoneId: 'UTC' });
+
+  test('displays rewardApprovalDate in Asia/Ho_Chi_Minh inside IdeaDialog and DataGrid', async ({ page }) => {
+    await login(page);
+    const me = await (await page.request.get('/api/auth/session')).json();
+    const a3 = (await dataRows(page)).find(r => r.ideaCode === 'E2E-A3');
+    expect((await page.request.put('/api/ideas/' + a3._id, {
+      headers: { 'X-CSRF-Token': me.csrfToken, Origin: 'http://127.0.0.1:4173' },
+      data: { rewardApprovalDate: '2026-12-11T17:30:00.000Z' },
+    })).ok()).toBeTruthy();
+
+    await page.reload();
+    await page.getByRole('group', { name: 'Chế độ hiển thị bảng ý tưởng' }).getByRole('button', { name: 'Khen thưởng', exact: true }).click();
+    await expect(page.getByRole('row').filter({ hasText: 'E2E-A3' })).toContainText('12/12/2026');
+
+    const dialog = await editRow(page, 'E2E-A3');
+    await dialog.getByRole('tab', { name: 'Khen thưởng', exact: true }).click();
+    await expect(dialog.getByLabel('Ngày duyệt khen thưởng')).toHaveValue('2026-12-12T00:30');
+  });
+});

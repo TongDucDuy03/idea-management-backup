@@ -27,3 +27,23 @@ it('keeps Vietnamese calendar dates and sends just the edits, including cleared 
   expect(JSON.parse(JSON.stringify(edit))).toEqual({__v:3, note:'new', laborType:'', rewardCalculationMethod:null});
   expect(buildIdeaSubmitPayload(before).signedDate).toBe('2026-12-17T00:00:00.000Z');
 });
+
+it('sends explicit null for cleared money fields and preserves decimal benefitValue', () => {
+  const before = { __v: 2, benefitValue: 1500000.5, rewardAmount: 50000 };
+  const cleared = buildIdeaSubmitPayload({ __v: 2, benefitValue: '' as any, rewardAmount: '' as any }, before);
+  expect(cleared).toEqual({ __v: 2, benefitValue: null, rewardAmount: null });
+
+  const sameZero = buildIdeaSubmitPayload({ __v: 2, benefitValue: '0' as any, rewardAmount: '0' as any }, { __v: 2, benefitValue: 0, rewardAmount: 0 });
+  expect(sameZero).toEqual({ __v: 2 });
+
+  const dec = buildIdeaSubmitPayload({ __v: 2, benefitValue: '2500000.75' as any }, before);
+  expect(dec).toEqual({ __v: 2, benefitValue: 2500000.75 });
+});
+
+it('omits fbPosted when legacy record lacks fbPosted and form has false', () => {
+  const patch = buildIdeaSubmitPayload({ __v: 0, fbPosted: false, note: 'same' }, { __v: 0, note: 'same' });
+  expect(patch).toEqual({ __v: 0 });
+
+  const changed = buildIdeaSubmitPayload({ __v: 0, fbPosted: true }, { __v: 0 });
+  expect(changed).toEqual({ __v: 0, fbPosted: true });
+});

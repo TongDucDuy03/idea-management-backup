@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Box,
   Button,
@@ -19,11 +19,27 @@ import {
 } from '@mui/icons-material';
 import api from '../api/config';
 import { Idea } from '../types';
+import { buildIdeaSubmitPayload } from '../utils/ideaSubmitPayload';
 import A3LayoutEditor from './A3LayoutEditor';
 
 interface A3ReportFormProps {
   idea: Idea | null;
   onClose: () => void;
+}
+
+function resolveIdeaImage(doc: Partial<Idea>, kind: 'before' | 'after'): string {
+  const anyDoc = doc as any;
+  const rawKey = kind === 'before' ? 'beforeImage' : 'afterImage';
+  const urlKey = kind === 'before' ? 'beforeImageUrl' : 'afterImageUrl';
+  const pathKey = kind === 'before' ? 'beforeImagePath' : 'afterImagePath';
+  const raw = anyDoc[rawKey];
+  if (typeof raw === 'string' && raw.startsWith('data:image')) return raw;
+  return (
+    anyDoc[urlKey] ||
+    (anyDoc[pathKey] ? `${window.location.origin}${anyDoc[pathKey]}` : '') ||
+    raw ||
+    ''
+  );
 }
 
 const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
@@ -32,6 +48,14 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
   const [success, setSuccess] = useState('');
   const [layoutEditorOpen, setLayoutEditorOpen] = useState(false);
   const [reportData, setReportData] = useState<Partial<Idea>>(idea || {});
+  const originalRef = useRef<Partial<Idea> | undefined>(idea || undefined);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   // Style cố định cho TextField để không bị thu nhỏ
   const textFieldStyle = {
@@ -53,10 +77,21 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
       if (!idea?.ideaCode) return;
       try {
         const { data } = await api.get(`/ideas/detail/code/${encodeURIComponent(idea.ideaCode)}`);
-        setReportData(data);
+        const normalized: Partial<Idea> = {
+          ...data,
+          beforeImage: resolveIdeaImage(data, 'before'),
+          afterImage: resolveIdeaImage(data, 'after'),
+        };
+        originalRef.current = normalized;
+        setReportData(normalized);
       } catch {
-        // fallback to prop
-        setReportData(idea);
+        const fallback: Partial<Idea> = {
+          ...idea,
+          beforeImage: resolveIdeaImage(idea, 'before'),
+          afterImage: resolveIdeaImage(idea, 'after'),
+        };
+        originalRef.current = fallback;
+        setReportData(fallback);
       }
     };
     if (idea) {
@@ -72,57 +107,73 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
     }));
   };
 
-  // Hàm tối ưu hóa hình ảnh với compression mạnh hơn
+  // Hàm tối ưu hóa hình ảnh với compression mạnh hơn, có onerror & revokeObjectURL
   const optimizeImage = (file: File, maxWidth: number = 800, maxHeight: number = 600, quality: number = 0.6): Promise<string> => {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      const objectUrl = URL.createObjectURL(file);
       const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
       const img = new Image();
-      
+      const cleanup = () => {
+        img.onload = null;
+        img.onerror = null;
+        URL.revokeObjectURL(objectUrl);
+        canvas.width = 0;
+        canvas.height = 0;
+      };
+
+      img.onerror = () => {
+        cleanup();
+        reject(new Error('Tệp ảnh bị hỏng hoặc không đúng định dạng ảnh.'));
+      };
+
       img.onload = () => {
-        // Tính toán kích thước mới (giảm kích thước tối đa)
-        let { width, height } = img;
-        
-        if (width > height) {
-          if (width > maxWidth) {
-            height = (height * maxWidth) / width;
-            width = maxWidth;
+        try {
+          const ctx = canvas.getContext('2d');
+          let { width, height } = img;
+          if (!ctx || !width || !height) {
+            cleanup();
+            reject(new Error('Không thể đọc kích thước hình ảnh.'));
+            return;
           }
-        } else {
-          if (height > maxHeight) {
+
+          if (width > height) {
+            if (width > maxWidth) {
+              height = (height * maxWidth) / width;
+              width = maxWidth;
+            }
+          } else if (height > maxHeight) {
             width = (width * maxHeight) / height;
             height = maxHeight;
           }
+
+          canvas.width = width;
+          canvas.height = height;
+          ctx.drawImage(img, 0, 0, width, height);
+
+          let optimizedDataUrl = canvas.toDataURL('image/jpeg', quality);
+          if (optimizedDataUrl.length > 500000) {
+            optimizedDataUrl = canvas.toDataURL('image/jpeg', 0.4);
+          }
+          if (optimizedDataUrl.length > 300000) {
+            const smallerCanvas = document.createElement('canvas');
+            const smallerCtx = smallerCanvas.getContext('2d');
+            smallerCanvas.width = width * 0.8;
+            smallerCanvas.height = height * 0.8;
+            smallerCtx?.drawImage(canvas, 0, 0, smallerCanvas.width, smallerCanvas.height);
+            optimizedDataUrl = smallerCanvas.toDataURL('image/jpeg', 0.3);
+            smallerCanvas.width = 0;
+            smallerCanvas.height = 0;
+          }
+
+          cleanup();
+          resolve(optimizedDataUrl);
+        } catch (err) {
+          cleanup();
+          reject(err);
         }
-        
-        canvas.width = width;
-        canvas.height = height;
-        
-        // Vẽ hình ảnh đã resize
-        ctx?.drawImage(img, 0, 0, width, height);
-        
-        // Thử nhiều mức quality để đảm bảo kích thước nhỏ
-        let optimizedDataUrl = canvas.toDataURL('image/jpeg', quality);
-        
-        // Nếu vẫn quá lớn (>500KB), giảm quality xuống
-        if (optimizedDataUrl.length > 500000) {
-          optimizedDataUrl = canvas.toDataURL('image/jpeg', 0.4);
-        }
-        
-        // Nếu vẫn quá lớn (>300KB), giảm kích thước thêm
-        if (optimizedDataUrl.length > 300000) {
-          const smallerCanvas = document.createElement('canvas');
-          const smallerCtx = smallerCanvas.getContext('2d');
-          smallerCanvas.width = width * 0.8;
-          smallerCanvas.height = height * 0.8;
-          smallerCtx?.drawImage(canvas, 0, 0, smallerCanvas.width, smallerCanvas.height);
-          optimizedDataUrl = smallerCanvas.toDataURL('image/jpeg', 0.3);
-        }
-        
-        resolve(optimizedDataUrl);
       };
-      
-      img.src = URL.createObjectURL(file);
+
+      img.src = objectUrl;
     });
   };
 
@@ -130,58 +181,67 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
     e: React.ChangeEvent<HTMLInputElement>,
     field: 'beforeImage' | 'afterImage'
   ) => {
-    const file = e.target.files && e.target.files[0];
+    const inputEl = e.target;
+    const file = inputEl.files && inputEl.files[0];
     if (!file) return;
-    
-    // Kiểm tra kích thước file (giới hạn 15MB)
+
     if (file.size > 15 * 1024 * 1024) {
       setError(`File ${field} quá lớn. Vui lòng chọn file nhỏ hơn 15MB.`);
+      inputEl.value = '';
       return;
     }
-    
+
     try {
-      // Tối ưu hóa hình ảnh trước khi lưu
       const optimizedDataUrl = await optimizeImage(file);
-      
       setReportData(prev => ({ ...prev, [field]: optimizedDataUrl }));
-      
-      setError(''); // Clear any previous errors
-    } catch (error) {
-      console.error(`Error processing ${field} image:`, error);
-      setError(`Lỗi khi xử lý hình ảnh ${field}. Vui lòng thử lại.`);
+      setError('');
+    } catch (err: any) {
+      setError(err?.message || `Lỗi khi xử lý hình ảnh ${field}. Vui lòng thử lại.`);
+    } finally {
+      inputEl.value = '';
     }
   };
 
-  const handleSave = async () => {
-    if (!idea) return;
-    
+  const handleSave = async (autoClose = true): Promise<boolean> => {
+    if (!idea) return false;
+
     setSaving(true);
     setError('');
-    
+    setSuccess('');
+
     try {
-      // Cập nhật qua endpoint có xác thực. Endpoint công khai theo mã ý tưởng
-      // (PUT /ideas/code/:ideaCode) đã bị gỡ vì cho phép sửa nội dung mà không
-      // cần đăng nhập.
-      await api.put(`/ideas/${idea._id}`, reportData);
+      const patch = buildIdeaSubmitPayload(reportData, originalRef.current);
+      const { data } = await api.put(`/ideas/${idea._id}`, patch);
+      if (data && data._id) {
+        const synced: Partial<Idea> = {
+          ...data,
+          beforeImage: resolveIdeaImage(data, 'before'),
+          afterImage: resolveIdeaImage(data, 'after'),
+        };
+        originalRef.current = synced;
+        setReportData(synced);
+      }
 
       setSuccess('Báo cáo A3 đã được lưu thành công!');
-      setTimeout(() => {
-        onClose();
-      }, 2000);
-    } catch (error: any) {
-      console.error('Error saving A3 report:', error);
-      setError('Không thể lưu báo cáo A3. Vui lòng thử lại.');
+      if (autoClose) {
+        if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = window.setTimeout(() => {
+          onClose();
+        }, 2000);
+      }
+      return true;
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Không thể lưu báo cáo A3. Vui lòng thử lại.');
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
   const handleSaveAndExport = async () => {
-    await handleSave();
-    if (!error) {
-      setTimeout(() => {
-        setLayoutEditorOpen(true);
-      }, 300);
+    const ok = await handleSave(false);
+    if (ok) {
+      setLayoutEditorOpen(true);
     }
   };
 
@@ -413,7 +473,7 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
             <Button
               variant="contained"
               color="primary"
-              onClick={handleSave}
+              onClick={() => handleSave(true)}
               disabled={saving}
               startIcon={saving ? <CircularProgress size={20} /> : <CheckCircleIcon />}
               sx={{ minWidth: 150 }}

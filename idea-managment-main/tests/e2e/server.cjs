@@ -26,7 +26,9 @@ async function main() {
   const RateBucket = require('../../backend/dist/models/RateBucket').default;
   const ImportSession = require('../../backend/dist/models/ImportSession').default;
   const A3Report = require('../../backend/dist/models/A3Report').default;
+  const { setGoogleSheetsTransportForTesting } = require('../../backend/dist/services/googleSheetsClient');
   await Promise.all([User.init(), Idea.init(), Session.init(), RateBucket.init()]);
+  let mockSheetRows = [];
   const app = express();
   // These fixture-only endpoints do not exist in the shipped application.
   app.post('/__test/reset', async (_req, res) => {
@@ -42,8 +44,49 @@ async function main() {
       { ideaCode: 'E2E-NEW', fullName: 'Trần Thử Nghiệm', department: 'Phòng Cải Tiến', idea: 'Ý tưởng mới để lọc và sửa',
         status: 'DE_NGHI_MOI', implementationStatus: 'Đề xuất mới', submissionDate: new Date() },
     ]);
+    mockSheetRows = [];
+    setGoogleSheetsTransportForTesting(null);
     emails.length = 0;
     res.json({ ok: true });
+  });
+  app.post('/__test/seed-bulk', express.json(), async (req, res) => {
+    const count = Math.min(Math.max(Number(req.body?.count) || 1050, 1), 3000);
+    const baseMs = Date.UTC(2026, 0, 1, 2, 0, 0);
+    const docs = Array.from({ length: count }, (_, idx) => ({
+      ideaCode: `BULK-${String(idx + 1).padStart(4, '0')}`,
+      fullName: `Nhân sự ${idx + 1}`,
+      department: 'Phòng Cải Tiến',
+      idea: `Ý tưởng phân trang #${idx + 1}`,
+      status: idx % 5 === 0 ? 'TRIEN_KHAI' : 'DE_NGHI_MOI',
+      implementationStatus: idx % 5 === 0 ? 'Đang triển khai' : 'Đề xuất mới',
+      submissionDate: new Date(baseMs + idx * 60 * 60 * 1000),
+      benefitValue: idx % 3 === 0 ? null : 10000,
+      rewardAmount: idx % 3 === 0 ? null : 50000,
+    }));
+    await Idea.insertMany(docs, { ordered: false });
+    res.json({ ok: true, count });
+  });
+  app.post('/__test/mock-sheet', express.json({ limit: '5mb' }), (req, res) => {
+    if (req.body?.clear) {
+      mockSheetRows = [];
+      setGoogleSheetsTransportForTesting(null);
+      res.json({ ok: true, configured: false });
+      return;
+    }
+    mockSheetRows = Array.isArray(req.body?.rows)
+      ? req.body.rows.map((row) => (Array.isArray(row) ? row.map((cell) => String(cell ?? '')) : []))
+      : [];
+    setGoogleSheetsTransportForTesting({
+      isConfigured: () => true,
+      getSheetName: () => 'Data',
+      getSpreadsheetId: () => 'e2e-mock-sheet',
+      readSheetRows: async () => mockSheetRows.map((row) => [...row]),
+      readHeaderFormulas: async () => (mockSheetRows[0] || []).map(() => ''),
+      batchUpdateCells: async () => {},
+      appendSheetRows: async () => {},
+      deleteSheetRows: async () => {},
+    });
+    res.json({ ok: true, configured: true, rowCount: mockSheetRows.length });
   });
   app.post('/__test/revoke', async (_req, res) => { await Session.deleteMany({}); res.json({ ok: true }); });
   app.post('/__test/ai', express.json(), (_req, res) => res.json({ choices: [{ message: { content: 'Nội dung gợi ý từ dịch vụ AI giả lập.' } }] }));

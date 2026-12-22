@@ -79,6 +79,25 @@ test('statistics PDF encodes names, departments and the department filter', asyn
   await assertSafeReport();
 });
 
+test('statistics PDF handles null benefitValue and rewardAmount without NaN', async () => {
+  const nullMoneyIdea = {
+    ...idea,
+    _id: 'null-money-id',
+    ideaCode: 'NULL-MONEY',
+    fullName: 'Trần Null',
+    department: 'PX Cơ điện',
+    benefitValue: null as any,
+    rewardAmount: null as any,
+  } as Idea;
+  render(<ReportGenerator ideas={[nullMoneyIdea]} timeRange="all" departmentFilter="all" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Xuất Báo cáo PDF' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Tạo PDF' }));
+  await waitFor(() => expect(captured).toBeDefined(), { timeout: 5000 });
+  expect(captured!.textContent).toContain('0 VNĐ');
+  expect(captured!.textContent).not.toContain('NaN');
+  expect(captured!.textContent).not.toContain('undefined');
+});
+
 test('plain text roundtrips through HTML without double encoding or executable elements', () => {
   const element = document.createElement('div');
   const value = '&lt;existing&gt; <svg onload="alert(1)"> "quotes" \' Tiếng Việt\nDòng hai';

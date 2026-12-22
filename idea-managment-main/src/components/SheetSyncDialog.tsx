@@ -11,6 +11,7 @@ import {
   DialogTitle,
   Divider,
   IconButton,
+  LinearProgress,
   Paper,
   Tab,
   Table,
@@ -22,6 +23,7 @@ import {
   Tabs,
   Typography,
 } from '@mui/material';
+import { formatVietnamDateTime } from '../utils/ideaTextParser';
 import {
   Close as CloseIcon,
   CloudDownload as PullIcon,
@@ -80,6 +82,7 @@ interface SheetSyncDialogProps {
 const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSynced }) => {
   const [activeTab, setActiveTab] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
   const [busyAction, setBusyAction] = useState<'preview' | 'pull' | 'push' | null>(null);
   const [statusData, setStatusData] = useState<SyncStatusResponse | null>(null);
   const [pullSummary, setPullSummary] = useState<SheetBatchSyncSummary | null>(null);
@@ -89,19 +92,27 @@ const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSync
   const [success, setSuccess] = useState('');
   const [copied, setCopied] = useState(false);
 
-  const loadStatus = useCallback(async () => {
-    setLoading(true);
-    setError('');
+  const loadStatus = useCallback(async (options?: { silent?: boolean; keepCurrentSummary?: boolean }) => {
+    const silent = Boolean(options?.silent);
+    if (silent) {
+      setRefreshingStatus(true);
+    } else {
+      setLoading(true);
+      setError('');
+    }
     try {
       const res = await api.get<SyncStatusResponse>('/sync/status');
       setStatusData(res.data);
-      if (res.data.runtime?.lastBatchPull) {
+      if (!options?.keepCurrentSummary && res.data.runtime?.lastBatchPull) {
         setPullSummary(res.data.runtime.lastBatchPull);
       }
     } catch (err: any) {
-      setError(err?.response?.data?.message || err?.message || 'Không thể tải trạng thái đồng bộ');
+      if (!silent) {
+        setError(err?.response?.data?.message || err?.message || 'Không thể tải trạng thái đồng bộ');
+      }
     } finally {
-      setLoading(false);
+      if (silent) setRefreshingStatus(false);
+      else setLoading(false);
     }
   }, []);
 
@@ -111,13 +122,13 @@ const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSync
       setPreview(null);
       setSuccess('');
       setError('');
-      loadStatus();
+      loadStatus({ silent: false, keepCurrentSummary: false });
     }
   }, [open, loadStatus]);
 
   const handlePull = async (dryRun: boolean) => {
     if (!dryRun) {
-      if (!preview || preview.updated === 0) return;
+      if (!preview?.previewId || preview.updated === 0) return;
       const skipped = preview.skippedPendingPush || 0;
       const ok = window.confirm(
         `Kéo dữ liệu từ Google Sheet sẽ ghi đè ${preview.updated} ý tưởng trên Web (theo kết quả xem trước).` +
@@ -132,15 +143,16 @@ const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSync
     setError('');
     setSuccess('');
     try {
+      const payload = dryRun ? { dryRun: true } : { dryRun: false, previewId: preview!.previewId };
       const res = await api.post<{ message: string; summary: SheetBatchSyncSummary }>(
         '/sync/pull-from-sheet',
-        !dryRun && preview?.previewId ? { dryRun, previewId: preview.previewId } : { dryRun }
+        payload
       );
       setPullSummary(res.data.summary);
       setPreview(dryRun ? res.data.summary : null);
       setSuccess(res.data.message);
       if (!dryRun) {
-        loadStatus();
+        loadStatus({ silent: true, keepCurrentSummary: true });
         if (onSynced) onSynced();
       }
     } catch (err: any) {
@@ -162,7 +174,7 @@ const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSync
     try {
       const res = await api.post<{ message: string }>('/sync/push-all-to-sheet');
       setSuccess(res.data.message);
-      loadStatus();
+      loadStatus({ silent: true, keepCurrentSummary: true });
     } catch (err: any) {
       setError(err?.response?.data?.message || err?.message || 'Không thể đẩy dữ liệu sang Google Sheet');
     } finally {
@@ -233,9 +245,10 @@ const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSync
             <Tab label="Cài đặt & Mã Apps Script" sx={{ textTransform: 'none', fontWeight: 600 }} />
           </Tabs>
         </Box>
+        {refreshingStatus && <LinearProgress sx={{ height: 2 }} />}
 
         <Box sx={{ flex: 1, overflowY: 'auto', p: 3 }}>
-          {loading || !statusData ? (
+          {(!statusData && loading) || !statusData ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
               <CircularProgress size={30} />
             </Box>
@@ -273,12 +286,12 @@ const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSync
                 </Box>
                 {statusData.runtime?.lastPushAt && (
                   <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1.25 }}>
-                    Lần đẩy Web → Sheet gần nhất: {new Date(statusData.runtime.lastPushAt).toLocaleString('vi-VN')} (mã: {statusData.runtime.lastPushIdeaCode})
+                    Lần đẩy Web → Sheet gần nhất: {formatVietnamDateTime(statusData.runtime.lastPushAt, { withSeconds: true })} (mã: {statusData.runtime.lastPushIdeaCode})
                   </Typography>
                 )}
                 {statusData.runtime?.lastWebhookAt && (
                   <Typography variant="caption" color="text.secondary" display="block">
-                    Lần nhận Sheet → Web gần nhất: {new Date(statusData.runtime.lastWebhookAt).toLocaleString('vi-VN')} (mã: {statusData.runtime.lastWebhookIdeaCode})
+                    Lần nhận Sheet → Web gần nhất: {formatVietnamDateTime(statusData.runtime.lastWebhookAt, { withSeconds: true })} (mã: {statusData.runtime.lastWebhookIdeaCode})
                   </Typography>
                 )}
                 {statusData.runtime?.lastPushError && (
@@ -314,7 +327,7 @@ const SheetSyncDialog: React.FC<SheetSyncDialogProps> = ({ open, onClose, onSync
                   variant="contained"
                   color="primary"
                   startIcon={<PullIcon />}
-                  disabled={busyAction !== null || !preview || preview.updated === 0}
+                  disabled={busyAction !== null || !preview?.previewId || preview.updated === 0}
                   onClick={() => handlePull(false)}
                 >
                   {busyAction === 'pull' ? 'Đang kéo về Web...' : 'Kéo cập nhật từ Sheet về Web'}

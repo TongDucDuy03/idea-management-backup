@@ -140,3 +140,48 @@ test('A3 report create, read, edit, list filter and delete', async ({ request })
   expect((await request.get('/api/a3-reports?department=%28')).status()).toBe(200);
   expect((await request.delete('/api/a3-reports/' + report._id, { headers: headers() })).ok()).toBeTruthy();
 });
+
+test('E2E-07 API regressions: clear rewardCalculationMethod, reject impossible ISO timestamp, handle null submissionDate cursor', async ({ request }) => {
+  // 1) rewardCalculationMethod: null unsets the field instead of storing '' or failing
+  const idea = await record(request);
+  const setMethod = await request.put('/api/ideas/' + idea._id, {
+    headers: headers(),
+    data: { rewardCalculationMethod: 'PERCENT_20' },
+  });
+  expect(setMethod.ok()).toBeTruthy();
+  expect((await setMethod.json()).rewardCalculationMethod).toBe('PERCENT_20');
+
+  const cleared = await request.put('/api/ideas/' + idea._id, {
+    headers: headers(),
+    data: { rewardCalculationMethod: null },
+  });
+  expect(cleared.ok()).toBeTruthy();
+  expect((await cleared.json()).rewardCalculationMethod).toBeUndefined();
+
+  // 2) Reject impossible calendar ISO date in rewardApprovalDate
+  const badDate = await request.put('/api/ideas/' + idea._id, {
+    headers: headers(),
+    data: { rewardApprovalDate: '2026-02-31T00:00:00Z' },
+  });
+  expect(badDate.status()).toBe(400);
+
+  // 3) make/realtime handles null submissionDate without crashing or dropping rows
+  const created = await request.post('/api/ideas/admin', {
+    headers: headers(),
+    data: {
+      fullName: 'Null Date Maker',
+      department: 'Phòng Cải Tiến',
+      idea: 'Kiểm tra con trỏ ngày null',
+      submissionDate: null,
+    },
+  });
+  expect(created.status()).toBe(201);
+
+  const page1 = await request.get('/api/make/realtime?limit=1', {
+    headers: { 'x-api-key': 'local-make-test-key' },
+  });
+  expect(page1.ok()).toBeTruthy();
+  const body1 = await page1.json();
+  expect(body1.data).toHaveLength(1);
+  expect(body1.nextCursor).toBeTruthy();
+});

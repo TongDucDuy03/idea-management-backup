@@ -1,5 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { toVietnamDateStr } from '../utils/ideaTextParser';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  formatVietnamDate,
+  formatVietnamDateTime,
+  parseVietnamDateTimeLocal,
+  toVietnamDateStr,
+  toVietnamDateTimeLocalValue,
+} from '../utils/ideaTextParser';
 import { buildIdeaSubmitPayload } from '../utils/ideaSubmitPayload';
 import {
   Dialog,
@@ -9,6 +15,7 @@ import {
   Button,
   Box,
   Alert,
+  CircularProgress,
   FormControl,
   InputLabel,
   Select,
@@ -24,8 +31,15 @@ import {
   Divider,
   FormControlLabel,
   Switch,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  FormHelperText,
 } from '@mui/material';
-import { Close as CloseIcon, CloudUploadOutlined } from '@mui/icons-material';
+import { Close as CloseIcon, CloudUploadOutlined, WarningAmber as WarningAmberIcon } from '@mui/icons-material';
 import {
   Idea,
   IdeaStatus,
@@ -50,18 +64,188 @@ const IMPLEMENTATION_STATUS_OPTIONS = [
   'Lưu ý tưởng',
 ];
 
-const formatVndHelper = (val: any, fallbackExample: string) => {
-  const num = Number(val);
-  if (Number.isFinite(num) && num > 0) {
-    return `Định dạng: ${num.toLocaleString('vi-VN')}\u00A0đ`;
-  }
-  return fallbackExample;
+const FIELD_LABELS: Record<string, string> = {
+  fullName: 'Họ và tên',
+  department: 'Phòng ban',
+  laborType: 'Phân loại lao động',
+  idea: 'Ý tưởng',
+  solution: 'Thực trạng',
+  benefit: 'Giải pháp',
+  benefitOutcome: 'Lợi ích mang lại',
+  resourcesUsed: 'Nguồn lực sử dụng',
+  calculationDescription: 'Mô tả cách tính',
+  scalingOpportunity: 'Cơ hội nhân rộng',
+  beforeImage: 'Hình ảnh trước cải tiến',
+  afterImage: 'Hình ảnh sau cải tiến',
+  status: 'Trạng thái',
+  implementationDepartment: 'Phòng ban triển khai',
+  implementationStatus: 'Trạng thái triển khai',
+  expectedCompletionDate: 'Hạn dự kiến hoàn thành',
+  netReserveStatus: 'Trạng thái duy trì/mở rộng',
+  reasonNote: 'Ghi chú lý do (Dừng/Hủy)',
+  note: 'Ghi chú',
+  rewardStatuses: 'Tình trạng khen thưởng',
+  benefitValue: 'Giá trị làm lợi (VND)',
+  rewardAmount: 'Tiền thưởng (VND)',
+  rewardApprovalDate: 'Ngày duyệt khen thưởng',
+  rewardCalculationMethod: 'Phương thức tính thưởng',
+  signedDate: 'Ngày ký duyệt',
+  fbPosted: 'Đã đăng Facebook',
+  fbPostedDate: 'Ngày đăng Facebook',
+  fbPostUrl: 'Link bài Facebook',
 };
+
+const FIELD_TAB_MAP: Record<string, number> = {
+  fullName: 0,
+  department: 0,
+  laborType: 0,
+  idea: 1,
+  solution: 1,
+  benefit: 1,
+  benefitOutcome: 1,
+  beforeImage: 2,
+  afterImage: 2,
+  status: 0,
+  implementationDepartment: 3,
+  implementationStatus: 3,
+  expectedCompletionDate: 3,
+  netReserveStatus: 3,
+  reasonNote: 3,
+  note: 0,
+  rewardStatuses: 4,
+  benefitValue: 4,
+  rewardAmount: 4,
+  rewardApprovalDate: 4,
+  rewardCalculationMethod: 4,
+  signedDate: 4,
+  resourcesUsed: 5,
+  calculationDescription: 5,
+  scalingOpportunity: 5,
+  fbPosted: 5,
+  fbPostedDate: 5,
+  fbPostUrl: 5,
+};
+
+const formatDiffValue = (field: string, value: unknown): string => {
+  if (field === 'beforeImage' || field === 'afterImage') {
+    if (typeof value === 'string' && value.startsWith('data:image')) return 'Ảnh mới đã chọn';
+    return value ? 'Có ảnh' : 'Đã xóa ảnh';
+  }
+  if (value === null || value === undefined || value === '') return '— (trống)';
+  if (field === 'status') return IdeaStatusLabels[value as IdeaStatus] || String(value);
+  if (field === 'rewardCalculationMethod') {
+    return RewardCalculationMethodLabels[value as RewardCalculationMethod] || String(value);
+  }
+  if (field === 'rewardStatuses') {
+    return Array.isArray(value) && value.length > 0
+      ? value.map((s) => RewardStatusLabels[s as RewardStatus] || String(s)).join(', ')
+      : '— (trống)';
+  }
+  if (field === 'benefitValue' || field === 'rewardAmount') {
+    const num = Number(value);
+    return Number.isFinite(num) ? `${num.toLocaleString('vi-VN')}\u00A0đ` : String(value);
+  }
+  if (field === 'rewardApprovalDate') return formatVietnamDateTime(value);
+  if (['expectedCompletionDate', 'signedDate', 'fbPostedDate'].includes(field)) {
+    return formatVietnamDate(value);
+  }
+  if (field === 'fbPosted') return value ? 'Đã đăng' : 'Chưa đăng';
+  const str = String(value);
+  return str.length > 60 ? `${str.slice(0, 60)}…` : str;
+};
+
+const formatMoneyHelper = (val: unknown, isInteger: boolean, fallbackExample: string) => {
+  const s = val === null || val === undefined ? '' : String(val).trim();
+  if (s === '') return 'Để trống = chưa ghi nhận (khác 0 đ)';
+  const re = isInteger ? /^\d+$/ : /^\d+(?:\.\d+)?$/;
+  if (!re.test(s)) {
+    return isInteger
+      ? 'Tiền thưởng phải là số nguyên không âm'
+      : 'Giá trị không hợp lệ (chỉ nhập số không âm)';
+  }
+  const num = Number(s);
+  if (!Number.isFinite(num) || num < 0 || num > Number.MAX_SAFE_INTEGER) {
+    return 'Giá trị không hợp lệ';
+  }
+  if (num === 0) return 'Đang ghi nhận: 0 đ';
+  return `Định dạng: ${num.toLocaleString('vi-VN', { maximumFractionDigits: isInteger ? 0 : 4 })}\u00A0đ (${fallbackExample})`;
+};
+
+const isMoneyFieldInvalid = (val: unknown, isInteger: boolean): boolean => {
+  const s = val === null || val === undefined ? '' : String(val).trim();
+  if (s === '') return false;
+  const re = isInteger ? /^\d+$/ : /^\d+(?:\.\d+)?$/;
+  if (!re.test(s)) return true;
+  const num = Number(s);
+  return !Number.isFinite(num) || num < 0 || num > Number.MAX_SAFE_INTEGER;
+};
+
+function normalizeIdeaForDialog(src: Idea): Partial<Idea> {
+  let statusValue = src.status || IdeaStatus.DE_NGHI_MOI;
+  if (!Object.values(IdeaStatus).includes(statusValue as IdeaStatus)) {
+    const oldStatus = statusValue as string;
+    if (oldStatus === 'pending') statusValue = IdeaStatus.DE_NGHI_MOI;
+    else if (oldStatus === 'rejected') statusValue = IdeaStatus.REJECTED;
+    else if (oldStatus === 'noted') statusValue = IdeaStatus.LUU_Y_TUONG;
+    else if (oldStatus === 'approved') statusValue = IdeaStatus.TRIEN_KHAI;
+    else statusValue = IdeaStatus.DE_NGHI_MOI;
+  }
+
+  const anyIdea = src as any;
+  const isBase64Before =
+    typeof anyIdea.beforeImage === 'string' && anyIdea.beforeImage.startsWith('data:image');
+  const isBase64After =
+    typeof anyIdea.afterImage === 'string' && anyIdea.afterImage.startsWith('data:image');
+
+  const beforeImageUrl =
+    (isBase64Before ? anyIdea.beforeImage : null) ||
+    anyIdea.beforeImageUrl ||
+    (anyIdea.beforeImagePath ? `${window.location.origin}${anyIdea.beforeImagePath}` : null) ||
+    anyIdea.beforeImage ||
+    '';
+
+  const afterImageUrl =
+    (isBase64After ? anyIdea.afterImage : null) ||
+    anyIdea.afterImageUrl ||
+    (anyIdea.afterImagePath ? `${window.location.origin}${anyIdea.afterImagePath}` : null) ||
+    anyIdea.afterImage ||
+    '';
+
+  return {
+    ...src,
+    idea: src.idea || '',
+    solution: src.solution || '',
+    benefit: src.benefit || '',
+    implementationDepartment: src.implementationDepartment || '',
+    note: src.note || '',
+    status: statusValue as IdeaStatus,
+    benefitValue: src.benefitValue != null ? (String(src.benefitValue) as any) : ('' as any),
+    rewardAmount: src.rewardAmount != null ? (String(src.rewardAmount) as any) : ('' as any),
+    rewardApprovalDate: anyIdea.rewardApprovalDate ? new Date(anyIdea.rewardApprovalDate) : undefined,
+    rewardCalculationMethod: anyIdea.rewardCalculationMethod || undefined,
+    benefitOutcome: anyIdea.benefitOutcome || '',
+    resourcesUsed: anyIdea.resourcesUsed || '',
+    calculationDescription: anyIdea.calculationDescription || '',
+    scalingOpportunity: anyIdea.scalingOpportunity || '',
+    beforeImage: beforeImageUrl,
+    afterImage: afterImageUrl,
+    implementationStatus: anyIdea.implementationStatus || '',
+    expectedCompletionDate: anyIdea.expectedCompletionDate ? new Date(anyIdea.expectedCompletionDate) : undefined,
+    netReserveStatus: anyIdea.netReserveStatus || '',
+    reasonNote: anyIdea.reasonNote || '',
+    laborType: anyIdea.laborType || '',
+    signedDate: anyIdea.signedDate ? new Date(anyIdea.signedDate) : undefined,
+    fbPosted: Boolean(anyIdea.fbPosted),
+    fbPostedDate: anyIdea.fbPostedDate ? new Date(anyIdea.fbPostedDate) : undefined,
+    fbPostUrl: anyIdea.fbPostUrl || '',
+  };
+}
 
 interface IdeaDialogProps {
   open: boolean;
   onClose: () => void;
   onSave: (idea: Partial<Idea>) => Promise<void>;
+  onFetchLatestByCode?: (ideaCode: string) => Promise<Idea | null>;
   idea?: Idea;
   isEdit?: boolean;
 }
@@ -76,8 +260,8 @@ const EMPTY_DIALOG_STATE: Partial<Idea> = {
   implementationDepartment: '',
   note: '',
   status: IdeaStatus.DE_NGHI_MOI,
-  benefitValue: 0,
-  rewardAmount: 0,
+  benefitValue: '' as any,
+  rewardAmount: '' as any,
   rewardApprovalDate: undefined,
   rewardCalculationMethod: undefined,
   rewardStatuses: [],
@@ -102,13 +286,27 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
   open,
   onClose,
   onSave,
+  onFetchLatestByCode,
   idea,
   isEdit = false,
 }) => {
   const [activeTab, setActiveTab] = useState(0);
   const [formData, setFormData] = useState<Partial<Idea>>(EMPTY_DIALOG_STATE);
-  const original = React.useRef<Partial<Idea>>();
+  const original = useRef<Partial<Idea>>();
+  const wasOpenRef = useRef(false);
+  const loadedIdeaIdRef = useRef<string | undefined>(undefined);
+  const discardTimerRef = useRef<number | null>(null);
   const [error, setError] = useState('');
+  const [infoNotice, setInfoNotice] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [conflictLatest, setConflictLatest] = useState<Idea | null>(null);
+  const [conflictDeleted, setConflictDeleted] = useState(false);
+  const [confirmDiscardDraft, setConfirmDiscardDraft] = useState(false);
+  const [imageBusy, setImageBusy] = useState<{ beforeImage: boolean; afterImage: boolean }>({
+    beforeImage: false,
+    afterImage: false,
+  });
+  const [imageError, setImageError] = useState<{ beforeImage?: string; afterImage?: string }>({});
 
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
@@ -127,86 +325,39 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
   };
 
   useEffect(() => {
-    if (!open) return;
+    return () => {
+      if (discardTimerRef.current) window.clearTimeout(discardTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const justOpened = open && !wasOpenRef.current;
+    const ideaIdChanged = open && idea?._id !== loadedIdeaIdRef.current;
+    wasOpenRef.current = open;
+    if (!open) {
+      loadedIdeaIdRef.current = undefined;
+      setConflictLatest(null);
+      setConflictDeleted(false);
+      setConfirmDiscardDraft(false);
+      setInfoNotice('');
+      setImageError({});
+      setImageBusy({ beforeImage: false, afterImage: false });
+      return;
+    }
+    if (!justOpened && !ideaIdChanged) return;
+    loadedIdeaIdRef.current = idea?._id;
+
     setActiveTab(0);
     setError('');
+    setInfoNotice('');
+    setConflictLatest(null);
+    setConflictDeleted(false);
+    setConfirmDiscardDraft(false);
+    setImageError({});
+    setImageBusy({ beforeImage: false, afterImage: false });
 
     if (idea) {
-      let statusValue = idea.status || IdeaStatus.DE_NGHI_MOI;
-      if (!Object.values(IdeaStatus).includes(statusValue as IdeaStatus)) {
-        const oldStatus = statusValue as string;
-        if (oldStatus === 'pending') {
-          statusValue = IdeaStatus.DE_NGHI_MOI;
-        } else if (oldStatus === 'rejected') {
-          statusValue = IdeaStatus.REJECTED;
-        } else if (oldStatus === 'noted') {
-          statusValue = IdeaStatus.LUU_Y_TUONG;
-        } else if (oldStatus === 'approved') {
-          statusValue = IdeaStatus.TRIEN_KHAI;
-        } else {
-          statusValue = IdeaStatus.DE_NGHI_MOI;
-        }
-      }
-
-      const anyIdea = idea as any;
-      const isBase64Before =
-        typeof anyIdea.beforeImage === 'string' &&
-        anyIdea.beforeImage.startsWith('data:image');
-      const isBase64After =
-        typeof anyIdea.afterImage === 'string' &&
-        anyIdea.afterImage.startsWith('data:image');
-
-      const beforeImageUrl =
-        (isBase64Before ? anyIdea.beforeImage : null) ||
-        anyIdea.beforeImageUrl ||
-        (anyIdea.beforeImagePath
-          ? `${window.location.origin}${anyIdea.beforeImagePath}`
-          : null) ||
-        anyIdea.beforeImage ||
-        '';
-
-      const afterImageUrl =
-        (isBase64After ? anyIdea.afterImage : null) ||
-        anyIdea.afterImageUrl ||
-        (anyIdea.afterImagePath
-          ? `${window.location.origin}${anyIdea.afterImagePath}`
-          : null) ||
-        anyIdea.afterImage ||
-        '';
-
-      const initial = {
-        ...idea,
-        idea: idea.idea || '',
-        solution: idea.solution || '',
-        benefit: idea.benefit || '',
-        implementationDepartment: idea.implementationDepartment || '',
-        note: idea.note || '',
-        status: statusValue as IdeaStatus,
-        benefitValue: idea.benefitValue ?? 0,
-        rewardAmount: idea.rewardAmount ?? 0,
-        rewardApprovalDate: anyIdea.rewardApprovalDate
-          ? new Date(anyIdea.rewardApprovalDate)
-          : undefined,
-        rewardCalculationMethod: anyIdea.rewardCalculationMethod || undefined,
-        benefitOutcome:
-          anyIdea.benefitOutcome || '',
-        resourcesUsed: anyIdea.resourcesUsed || '',
-        calculationDescription: anyIdea.calculationDescription || '',
-        scalingOpportunity: anyIdea.scalingOpportunity || '',
-        beforeImage: beforeImageUrl,
-        afterImage: afterImageUrl,
-        implementationStatus: anyIdea.implementationStatus || '',
-        expectedCompletionDate: anyIdea.expectedCompletionDate
-          ? new Date(anyIdea.expectedCompletionDate)
-          : undefined,
-        netReserveStatus: anyIdea.netReserveStatus || '',
-        reasonNote: anyIdea.reasonNote || '',
-        laborType: anyIdea.laborType || '',
-        signedDate: anyIdea.signedDate ? new Date(anyIdea.signedDate) : undefined,
-        fbPosted: Boolean(anyIdea.fbPosted),
-        fbPostedDate: anyIdea.fbPostedDate ? new Date(anyIdea.fbPostedDate) : undefined,
-        fbPostUrl: anyIdea.fbPostUrl || '',
-      };
+      const initial = normalizeIdeaForDialog(idea);
       original.current = initial;
       setFormData(initial);
     } else {
@@ -237,45 +388,84 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
     maxHeight: number = 600,
     quality: number = 0.6
   ): Promise<string> => {
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
+      const objectUrl = URL.createObjectURL(file);
       const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
       const img = new Image();
+      let settled = false;
 
-      img.onload = () => {
-        let { width, height } = img;
-
-        if (width > height) {
-          if (width > maxWidth) {
-            height = (height * maxWidth) / width;
-            width = maxWidth;
-          }
-        } else if (height > maxHeight) {
-          width = (width * maxHeight) / height;
-          height = maxHeight;
-        }
-
-        canvas.width = width;
-        canvas.height = height;
-        ctx?.drawImage(img, 0, 0, width, height);
-
-        let optimizedDataUrl = canvas.toDataURL('image/jpeg', quality);
-        if (optimizedDataUrl.length > 500000) {
-          optimizedDataUrl = canvas.toDataURL('image/jpeg', 0.4);
-        }
-        if (optimizedDataUrl.length > 300000) {
-          const smallerCanvas = document.createElement('canvas');
-          const smallerCtx = smallerCanvas.getContext('2d');
-          smallerCanvas.width = width * 0.8;
-          smallerCanvas.height = height * 0.8;
-          smallerCtx?.drawImage(canvas, 0, 0, smallerCanvas.width, smallerCanvas.height);
-          optimizedDataUrl = smallerCanvas.toDataURL('image/jpeg', 0.3);
-        }
-
-        resolve(optimizedDataUrl);
+      const cleanup = () => {
+        window.clearTimeout(timer);
+        img.onload = null;
+        img.onerror = null;
+        URL.revokeObjectURL(objectUrl);
+        canvas.width = 0;
+        canvas.height = 0;
       };
 
-      img.src = URL.createObjectURL(file);
+      const fail = (message: string) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(message));
+      };
+
+      const timer = window.setTimeout(() => {
+        fail('Quá thời gian xử lý hình ảnh. Vui lòng thử tệp khác.');
+      }, 15000);
+
+      img.onerror = () => {
+        fail('Tệp ảnh bị hỏng hoặc không đúng định dạng ảnh (JPG, PNG, WebP).');
+      };
+
+      img.onload = () => {
+        if (settled) return;
+        try {
+          const ctx = canvas.getContext('2d');
+          let { width, height } = img;
+          if (!ctx || !width || !height) {
+            fail('Không thể đọc kích thước hình ảnh.');
+            return;
+          }
+
+          if (width > height) {
+            if (width > maxWidth) {
+              height = (height * maxWidth) / width;
+              width = maxWidth;
+            }
+          } else if (height > maxHeight) {
+            width = (width * maxHeight) / height;
+            height = maxHeight;
+          }
+
+          canvas.width = width;
+          canvas.height = height;
+          ctx.drawImage(img, 0, 0, width, height);
+
+          let optimizedDataUrl = canvas.toDataURL('image/jpeg', quality);
+          if (optimizedDataUrl.length > 500000) {
+            optimizedDataUrl = canvas.toDataURL('image/jpeg', 0.4);
+          }
+          if (optimizedDataUrl.length > 300000) {
+            const smallerCanvas = document.createElement('canvas');
+            const smallerCtx = smallerCanvas.getContext('2d');
+            smallerCanvas.width = width * 0.8;
+            smallerCanvas.height = height * 0.8;
+            smallerCtx?.drawImage(canvas, 0, 0, smallerCanvas.width, smallerCanvas.height);
+            optimizedDataUrl = smallerCanvas.toDataURL('image/jpeg', 0.3);
+            smallerCanvas.width = 0;
+            smallerCanvas.height = 0;
+          }
+
+          settled = true;
+          cleanup();
+          resolve(optimizedDataUrl);
+        } catch {
+          fail('Lỗi khi xử lý hình ảnh. Vui lòng thử tệp khác.');
+        }
+      };
+
+      img.src = objectUrl;
     });
   };
 
@@ -283,38 +473,158 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
     e: React.ChangeEvent<HTMLInputElement>,
     field: 'beforeImage' | 'afterImage'
   ) => {
-    const file = e.target.files && e.target.files[0];
+    const inputEl = e.target;
+    const file = inputEl.files && inputEl.files[0];
     if (!file) return;
+    const label = field === 'beforeImage' ? 'ảnh trước cải tiến' : 'ảnh sau cải tiến';
 
     if (file.size > 15 * 1024 * 1024) {
-      setError(`File ${field} quá lớn. Vui lòng chọn file nhỏ hơn 15MB.`);
+      setImageError(prev => ({
+        ...prev,
+        [field]: `Tệp ${label} vượt quá 15MB. Vui lòng chọn tệp nhỏ hơn.`,
+      }));
+      inputEl.value = '';
       return;
     }
 
+    setImageBusy(prev => ({ ...prev, [field]: true }));
+    setImageError(prev => ({ ...prev, [field]: undefined }));
     try {
       const optimizedDataUrl = await optimizeImage(file);
       setFormData(prev => ({ ...prev, [field]: optimizedDataUrl }));
-      setError('');
-    } catch (err) {
-      console.error(`Error processing ${field} image:`, err);
-      setError(`Lỗi khi xử lý hình ảnh ${field}. Vui lòng thử lại.`);
+    } catch (err: any) {
+      setImageError(prev => ({
+        ...prev,
+        [field]: err?.message || `Không thể xử lý ${label}. Vui lòng thử lại.`,
+      }));
+    } finally {
+      setImageBusy(prev => ({ ...prev, [field]: false }));
+      inputEl.value = '';
     }
+  };
+
+  const computeConflictDiff = (latest: Idea) => {
+    const base = original.current || {};
+    const normalizedLatest = normalizeIdeaForDialog(latest);
+    const userPatch = buildIdeaSubmitPayload(formData, base);
+    const serverPatch = buildIdeaSubmitPayload(normalizedLatest, base);
+    const userChangedKeys = Object.keys(userPatch).filter((k) => k !== '__v');
+    const serverChangedKeys = Object.keys(serverPatch).filter((k) => k !== '__v');
+    const userSet = new Set(userChangedKeys);
+    const serverSet = new Set(serverChangedKeys);
+    for (const imgField of ['beforeImage', 'afterImage'] as const) {
+      if (String((normalizedLatest as any)[imgField] || '') !== String((base as any)[imgField] || '')) {
+        if (!serverSet.has(imgField)) {
+          serverChangedKeys.push(imgField);
+          serverSet.add(imgField);
+        }
+      }
+      if (String((formData as any)[imgField] || '') !== String((base as any)[imgField] || '')) {
+        if (!userSet.has(imgField)) {
+          userChangedKeys.push(imgField);
+          userSet.add(imgField);
+        }
+      }
+    }
+    const rows = serverChangedKeys.map((field) => ({
+      field,
+      label: FIELD_LABELS[field] || field,
+      isOverlap: userSet.has(field),
+      serverVal: normalizedLatest[field as keyof Idea],
+      draftVal: formData[field as keyof Idea],
+    }));
+    rows.sort((a, b) => Number(b.isOverlap) - Number(a.isOverlap));
+    return { normalizedLatest, userChangedKeys, rows };
+  };
+
+  const handleRebaseKeepDraft = () => {
+    if (!conflictLatest) return;
+    const { normalizedLatest, userChangedKeys } = computeConflictDiff(conflictLatest);
+    const nextForm: Partial<Idea> = { ...normalizedLatest };
+    for (const key of userChangedKeys) {
+      (nextForm as any)[key] = (formData as any)[key];
+    }
+    original.current = normalizedLatest;
+    setFormData(nextForm);
+    setConflictLatest(null);
+    setConfirmDiscardDraft(false);
+    setError('');
+    setInfoNotice(
+      `Đã nạp bản mới (v${conflictLatest.__v ?? 0}) và giữ lại các trường bạn đã sửa. Vui lòng kiểm tra kỹ rồi bấm Lưu.`
+    );
+  };
+
+  const handleReloadDiscardDraft = () => {
+    if (!conflictLatest) return;
+    if (!confirmDiscardDraft) {
+      setConfirmDiscardDraft(true);
+      if (discardTimerRef.current) window.clearTimeout(discardTimerRef.current);
+      discardTimerRef.current = window.setTimeout(() => setConfirmDiscardDraft(false), 5000);
+      return;
+    }
+    const normalizedLatest = normalizeIdeaForDialog(conflictLatest);
+    original.current = normalizedLatest;
+    setFormData(normalizedLatest);
+    setConflictLatest(null);
+    setConfirmDiscardDraft(false);
+    setError('');
+    setInfoNotice(`Đã nạp bản mới nhất (v${conflictLatest.__v ?? 0}).`);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || conflictLatest || conflictDeleted || imageBusy.beforeImage || imageBusy.afterImage) {
+      return;
+    }
     try {
       if (!formData.department?.trim() || !formData.idea?.trim()) {
         setActiveTab(!formData.department?.trim() ? 0 : 1);
         setError('Vui lòng nhập phòng ban và nội dung ý tưởng');
         return;
       }
-      const submitData = buildIdeaSubmitPayload(formData, original.current);
+      if (isMoneyFieldInvalid(formData.benefitValue, false) || isMoneyFieldInvalid(formData.rewardAmount, true)) {
+        setActiveTab(4);
+        setError(
+          isMoneyFieldInvalid(formData.benefitValue, false)
+            ? 'Giá trị làm lợi không hợp lệ (chỉ nhập số không âm).'
+            : 'Tiền thưởng phải là số nguyên không âm.'
+        );
+        return;
+      }
 
+      setSubmitting(true);
+      setError('');
+      setInfoNotice('');
+      const submitData = buildIdeaSubmitPayload(formData, original.current);
       await onSave(submitData);
       onClose();
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Có lỗi xảy ra');
+      const status = err?.response?.status;
+      if (status === 409 || status === 404) {
+        if (err?.response?.data?.deleted || status === 404) {
+          setConflictDeleted(true);
+          setConflictLatest(null);
+          setError('');
+          return;
+        }
+        let latest: Idea | null = err?.response?.data?.latest || null;
+        if (!latest && onFetchLatestByCode && (formData.ideaCode || idea?.ideaCode)) {
+          try {
+            latest = await onFetchLatestByCode(String(formData.ideaCode || idea?.ideaCode));
+          } catch {
+            latest = null;
+          }
+        }
+        if (latest) {
+          setConflictLatest(latest);
+          setConfirmDiscardDraft(false);
+          setError('');
+          return;
+        }
+      }
+      setError(err?.response?.data?.message || 'Có lỗi xảy ra');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -387,10 +697,116 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
           }}
         >
           {error && (
-            <Alert severity="error" sx={{ mx: 3, mt: 2, borderRadius: '8px' }}>
+            <Alert severity="error" sx={{ mx: 3, mt: 2, borderRadius: '8px', flexShrink: 0 }}>
               {error}
             </Alert>
           )}
+          {infoNotice && (
+            <Alert severity="info" sx={{ mx: 3, mt: 2, borderRadius: '8px', flexShrink: 0 }} onClose={() => setInfoNotice('')}>
+              {infoNotice}
+            </Alert>
+          )}
+          {conflictDeleted && (
+            <Alert severity="error" sx={{ mx: 3, mt: 2, borderRadius: '10px', flexShrink: 0 }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                Bản ghi đã bị xóa bởi người dùng khác
+              </Typography>
+              <Typography variant="body2" sx={{ mt: 0.5 }}>
+                Ý tưởng {formData.ideaCode || ''} không còn tồn tại trên hệ thống nên không thể lưu.
+                Nội dung bạn đang nhập vẫn được giữ nguyên để bạn sao chép lại nếu cần.
+              </Typography>
+            </Alert>
+          )}
+          {conflictLatest && (() => {
+            const { rows } = computeConflictDiff(conflictLatest);
+            return (
+              <Box
+                sx={{
+                  mx: 3,
+                  mt: 2,
+                  p: 1.75,
+                  borderRadius: '10px',
+                  bgcolor: '#FFFBEB',
+                  border: '1px solid #FDE68A',
+                  flexShrink: 0,
+                }}
+              >
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
+                  <WarningAmberIcon sx={{ color: '#B45309', fontSize: 20 }} />
+                  <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#92400E' }}>
+                    {`Xung đột phiên bản — Bản ghi đã được cập nhật lên v${conflictLatest.__v ?? 0} (bạn mở từ v${original.current?.__v ?? 0})`}
+                  </Typography>
+                </Box>
+                <Typography variant="caption" sx={{ color: '#78350F', display: 'block', mb: 1 }}>
+                  Nội dung bạn đang nhập vẫn được giữ nguyên. Đối chiếu trước khi lưu:
+                </Typography>
+                {rows.length > 0 && (
+                  <TableContainer sx={{ maxHeight: 150, bgcolor: '#FFFFFF', borderRadius: '6px', border: '1px solid #FDE68A', mb: 1.25 }}>
+                    <Table size="small" stickyHeader>
+                      <TableHead>
+                        <TableRow>
+                          <TableCell sx={{ fontWeight: 700, fontSize: '0.75rem' }}>Trường</TableCell>
+                          <TableCell sx={{ fontWeight: 700, fontSize: '0.75rem' }}>Bản mới trên hệ thống</TableCell>
+                          <TableCell sx={{ fontWeight: 700, fontSize: '0.75rem' }}>Nội dung bạn nhập</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {rows.map((r) => (
+                          <TableRow key={r.field} hover>
+                            <TableCell
+                              sx={{ fontSize: '0.75rem', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                              onClick={() => setActiveTab(FIELD_TAB_MAP[r.field] ?? 0)}
+                            >
+                              <Chip
+                                size="small"
+                                label={r.isOverlap ? 'Trùng' : 'Mới'}
+                                color={r.isOverlap ? 'error' : 'info'}
+                                variant="outlined"
+                                sx={{ mr: 0.75, height: 18, fontSize: '0.65rem' }}
+                              />
+                              {r.label}
+                            </TableCell>
+                            <TableCell sx={{ fontSize: '0.75rem', color: '#0F172A' }}>
+                              {formatDiffValue(r.field, r.serverVal)}
+                            </TableCell>
+                            <TableCell sx={{ fontSize: '0.75rem', color: r.isOverlap ? '#B45309' : '#64748B' }}>
+                              {r.isOverlap ? formatDiffValue(r.field, r.draftVal) : '(bạn không sửa)'}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                )}
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="contained"
+                    onClick={handleRebaseKeepDraft}
+                    sx={{ bgcolor: '#B45309', '&:hover': { bgcolor: '#92400E' }, textTransform: 'none', fontWeight: 600 }}
+                  >
+                    Nạp bản mới & giữ nội dung tôi sửa để đối chiếu
+                  </Button>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="outlined"
+                    color={confirmDiscardDraft ? 'error' : 'inherit'}
+                    onClick={handleReloadDiscardDraft}
+                    sx={{
+                      bgcolor: '#FFFFFF',
+                      borderColor: confirmDiscardDraft ? '#DC2626' : '#CBD5E1',
+                      color: confirmDiscardDraft ? '#DC2626' : '#475569',
+                      textTransform: 'none',
+                    }}
+                  >
+                    {confirmDiscardDraft ? 'Xác nhận bỏ nội dung tôi sửa?' : 'Nạp bản mới (bỏ sửa của tôi)'}
+                  </Button>
+                </Box>
+              </Box>
+            );
+          })()}
 
           {/* Underline Tabs */}
           <Box sx={{ borderBottom: '1px solid #E2E8F0', bgcolor: '#F8FAFC', px: 2 }}>
@@ -603,10 +1019,11 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                     variant="outlined"
                     component="label"
                     size="small"
-                    startIcon={<CloudUploadOutlined fontSize="small" />}
+                    disabled={imageBusy.beforeImage}
+                    startIcon={imageBusy.beforeImage ? <CircularProgress size={14} /> : <CloudUploadOutlined fontSize="small" />}
                     sx={{ mb: 1.5 }}
                   >
-                    Tải lên Hình ảnh Trước
+                    {imageBusy.beforeImage ? 'Đang xử lý ảnh...' : 'Tải lên Hình ảnh Trước'}
                     <input
                       type="file"
                       accept="image/*"
@@ -614,6 +1031,11 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                       onChange={e => handleImageChange(e, 'beforeImage')}
                     />
                   </Button>
+                  {imageError.beforeImage && (
+                    <Alert severity="error" sx={{ py: 0.25, mb: 1.5, fontSize: '0.75rem', borderRadius: '8px' }}>
+                      {imageError.beforeImage}
+                    </Alert>
+                  )}
                   {(formData as any).beforeImage && (
                     <Box sx={{ mt: 'auto' }}>
                       <img
@@ -668,10 +1090,11 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                     variant="outlined"
                     component="label"
                     size="small"
-                    startIcon={<CloudUploadOutlined fontSize="small" />}
+                    disabled={imageBusy.afterImage}
+                    startIcon={imageBusy.afterImage ? <CircularProgress size={14} /> : <CloudUploadOutlined fontSize="small" />}
                     sx={{ mb: 1.5 }}
                   >
-                    Tải lên Hình ảnh Sau
+                    {imageBusy.afterImage ? 'Đang xử lý ảnh...' : 'Tải lên Hình ảnh Sau'}
                     <input
                       type="file"
                       accept="image/*"
@@ -679,6 +1102,11 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                       onChange={e => handleImageChange(e, 'afterImage')}
                     />
                   </Button>
+                  {imageError.afterImage && (
+                    <Alert severity="error" sx={{ py: 0.25, mb: 1.5, fontSize: '0.75rem', borderRadius: '8px' }}>
+                      {imageError.afterImage}
+                    </Alert>
+                  )}
                   {(formData as any).afterImage && (
                     <Box sx={{ mt: 'auto' }}>
                       <img
@@ -893,13 +1321,15 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                   <TextField
                     name="benefitValue"
                     label="Giá trị làm lợi (VND)"
-                    type="number"
+                    type="text"
                     size="small"
-                    value={formData.benefitValue ?? 0}
+                    value={formData.benefitValue ?? ''}
                     onChange={handleTextChange}
                     fullWidth
-                    inputProps={{ min: 0, step: 1 }}
-                    helperText={formatVndHelper(formData.benefitValue, 'Ví dụ: 5.000.000')}
+                    placeholder="Để trống nếu chưa ghi nhận"
+                    error={isMoneyFieldInvalid(formData.benefitValue, false)}
+                    inputProps={{ inputMode: 'decimal' }}
+                    helperText={formatMoneyHelper(formData.benefitValue, false, 'có thể nhập phần lẻ')}
                   />
                 </Grid>
 
@@ -907,13 +1337,15 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                   <TextField
                     name="rewardAmount"
                     label="Tiền thưởng (VND)"
-                    type="number"
+                    type="text"
                     size="small"
-                    value={formData.rewardAmount ?? 0}
+                    value={formData.rewardAmount ?? ''}
                     onChange={handleTextChange}
                     fullWidth
-                    inputProps={{ min: 0, step: 1 }}
-                    helperText={formatVndHelper(formData.rewardAmount, 'Ví dụ: 1.000.000')}
+                    placeholder="Để trống nếu chưa ghi nhận"
+                    error={isMoneyFieldInvalid(formData.rewardAmount, true)}
+                    inputProps={{ inputMode: 'numeric' }}
+                    helperText={formatMoneyHelper(formData.rewardAmount, true, 'số nguyên không âm')}
                   />
                 </Grid>
 
@@ -923,44 +1355,32 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                     label="Ngày duyệt khen thưởng"
                     type="datetime-local"
                     size="small"
-                    value={
-                      formData.rewardApprovalDate
-                        ? (() => {
-                          const raw = formData.rewardApprovalDate;
-                          const date = raw instanceof Date ? new Date(raw) : new Date(String(raw));
-                          if (Number.isNaN(date.getTime())) return '';
-                          const year = date.getFullYear();
-                          const month = String(date.getMonth() + 1).padStart(2, '0');
-                          const day = String(date.getDate()).padStart(2, '0');
-                          const hours = String(date.getHours()).padStart(2, '0');
-                          const minutes = String(date.getMinutes()).padStart(2, '0');
-                          return `${year}-${month}-${day}T${hours}:${minutes}`;
-                        })()
-                        : ''
-                    }
+                    value={toVietnamDateTimeLocalValue(formData.rewardApprovalDate)}
                     onChange={e => {
                       const value = e.target.value;
                       setFormData(prev => ({
                         ...prev,
-                        rewardApprovalDate: value ? new Date(value) : undefined,
+                        rewardApprovalDate: value ? parseVietnamDateTimeLocal(value) : undefined,
                       }));
                     }}
                     fullWidth
                     InputLabelProps={{ shrink: true }}
+                    helperText="Theo giờ Việt Nam (GMT+7)"
                   />
                 </Grid>
 
                 <Grid item xs={12} sm={6}>
                   <FormControl fullWidth size="small">
-                    <InputLabel>Phương thức tính thưởng</InputLabel>
+                    <InputLabel id="reward-calculation-method-label">Phương thức tính thưởng</InputLabel>
                     <Select
+                      labelId="reward-calculation-method-label"
                       name="rewardCalculationMethod"
                       value={formData.rewardCalculationMethod || ''}
                       onChange={handleSelectChange}
                       label="Phương thức tính thưởng"
                     >
                       <MenuItem value="">
-                        <em>Chọn phương thức (để trống)</em>
+                        <em>— Chưa áp dụng (để trống) —</em>
                       </MenuItem>
                       {Object.values(RewardCalculationMethod).map(method => (
                         <MenuItem key={method} value={method}>
@@ -968,6 +1388,7 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
                         </MenuItem>
                       ))}
                     </Select>
+                    <FormHelperText>Chọn “Chưa áp dụng” để xóa phương thức tính thưởng hiện tại.</FormHelperText>
                   </FormControl>
                 </Grid>
                 <Grid item xs={12} sm={6}>
@@ -1104,8 +1525,23 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
             >
               Hủy
             </Button>
-            <Button type="submit" variant="contained" color="primary" sx={{ px: 3 }}>
-              {isEdit ? 'Cập nhật' : 'Thêm mới'}
+            <Button
+              type="submit"
+              variant="contained"
+              color="primary"
+              disabled={submitting || Boolean(conflictLatest) || conflictDeleted || imageBusy.beforeImage || imageBusy.afterImage}
+              startIcon={submitting ? <CircularProgress size={14} color="inherit" /> : undefined}
+              sx={{ px: 3 }}
+            >
+              {conflictDeleted
+                ? 'Không thể lưu (đã bị xóa)'
+                : submitting
+                  ? 'Đang lưu...'
+                  : isEdit
+                    ? infoNotice && original.current?.__v !== undefined
+                      ? `Lưu với phiên bản v${original.current.__v}`
+                      : 'Cập nhật'
+                    : 'Thêm mới'}
             </Button>
           </Box>
         </DialogContent>

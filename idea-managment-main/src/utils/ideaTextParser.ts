@@ -371,6 +371,44 @@ const vnDateFormatter = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 });
 
+const vnDisplayDateFormatter = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+});
+
+const vnDisplayDateTimeFormatter = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+const vnDisplayDateTimeSecFormatter = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+const vnDateTimeLocalFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 /**
  * Formats any valid Date or ISO string into 'YYYY-MM-DD' in Vietnam timezone ('Asia/Ho_Chi_Minh').
  * Eliminates manual +7h offset bugs (GMT+14 double-offset) when comparing calendar dates.
@@ -385,4 +423,53 @@ export function toVietnamDateStr(dateInput: unknown): string {
   const day = parts.find((p) => p.type === 'day')?.value;
   if (!year || !month || !day) return '';
   return `${year}-${month}-${day}`;
+}
+
+export function formatVietnamDate(dateInput: unknown, fallback = '—'): string {
+  if (!dateInput) return fallback;
+  const d = dateInput instanceof Date ? dateInput : new Date(String(dateInput));
+  if (Number.isNaN(d.getTime())) return fallback;
+  return vnDisplayDateFormatter.format(d);
+}
+
+export function formatVietnamDateTime(
+  dateInput: unknown,
+  options?: { withSeconds?: boolean; fallback?: string }
+): string {
+  const fallback = options?.fallback ?? '—';
+  if (!dateInput) return fallback;
+  const d = dateInput instanceof Date ? dateInput : new Date(String(dateInput));
+  if (Number.isNaN(d.getTime())) return fallback;
+  return (options?.withSeconds ? vnDisplayDateTimeSecFormatter : vnDisplayDateTimeFormatter).format(d);
+}
+
+/**
+ * Formats a Date/ISO instant as 'YYYY-MM-DDTHH:mm' in Asia/Ho_Chi_Minh for
+ * <input type="datetime-local"> regardless of the browser's timezone.
+ */
+export function toVietnamDateTimeLocalValue(dateInput: unknown): string {
+  if (!dateInput) return '';
+  const d = dateInput instanceof Date ? dateInput : new Date(String(dateInput));
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = vnDateTimeLocalFormatter.formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value || '';
+  const rawHour = get('hour');
+  const hour = rawHour === '24' ? '00' : rawHour;
+  const year = get('year');
+  const month = get('month');
+  const day = get('day');
+  const minute = get('minute');
+  if (!year || !month || !day || !hour || !minute) return '';
+  return `${year}-${month}-${day}T${hour}:${minute}`;
+}
+
+/**
+ * Parses a <input type="datetime-local"> value as Vietnam local time (+07:00).
+ */
+export function parseVietnamDateTimeLocal(value: string): Date | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  const normalized = trimmed.length === 16 ? `${trimmed}:00` : trimmed;
+  const parsed = new Date(`${normalized}+07:00`);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 }
