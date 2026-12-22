@@ -485,15 +485,15 @@ export async function applySheetRowToIdea(input: {
     if (NUMBER_FIELDS.has(field)) {
       const cleaned = cleanCellValue(rawVal);
       if (!cleaned) {
-        if (Number((existing as any)[field] || 0) !== 0) {
-          updateData[field] = 0;
+        if ((existing as any)[field] !== null && (existing as any)[field] !== undefined) {
+          updateData[field] = null;
         }
         continue;
       }
       const num = typeof rawVal === 'number' ? rawVal : parseSheetNumber(cleaned);
       if (num === null || !Number.isFinite(num) || num < 0 || (field === 'rewardAmount' && !isValidVnd(num))) {
         warnings.push(`Giá trị số không hợp lệ ở ${field}: "${cleaned}"`);
-      } else if (num !== Number((existing as any)[field] || 0)) {
+      } else if (num !== (existing as any)[field]) {
         updateData[field] = num;
       }
       continue;
@@ -565,11 +565,13 @@ export async function applySheetRowToIdea(input: {
     }
   }
 
-  // Auto-fill fbPostedDate if fbPosted flipped to true and no date exists yet
+  // Auto-fill fbPostedDate only when fbPosted actually transitions false -> true
   if (
     updateData.fbPosted === true &&
+    !Boolean(existing.fbPosted) &&
     !updateData.fbPostedDate &&
-    !existing.fbPostedDate
+    !existing.fbPostedDate &&
+    !(Object.prototype.hasOwnProperty.call(updateData, 'fbPostedDate') && updateData.fbPostedDate === null)
   ) {
     updateData.fbPostedDate = new Date();
   }
@@ -672,8 +674,9 @@ function formatIdeaFieldValue(idea: Record<string, any>, field: string): any {
     return formatDateYmdVn(val);
   }
   if (field === 'benefitValue' || field === 'rewardAmount') {
+    if (val === null || val === undefined || val === '') return '';
     const num = Number(val);
-    return Number.isFinite(num) && num > 0 ? num : 0;
+    return Number.isFinite(num) && num >= 0 ? num : '';
   }
   return val ?? '';
 }

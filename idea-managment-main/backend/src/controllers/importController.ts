@@ -5,7 +5,7 @@ import ImportSession, { ImportRowStatus, IImportRow } from '../models/ImportSess
 import Idea, { IdeaStatus, RewardStatus, RewardCalculationMethod } from '../models/Idea';
 import { AuthRequest } from '../middleware/auth';
 import { enqueueIdeasPushToSheet, parseSheetNumber } from '../services/sheetSyncService';
-import { hasRewardConflict, isValidVnd, versionFilter, vietnamDay } from '../services/ideaIntegrity';
+import { escapeSpreadsheetFormula, hasRewardConflict, isValidVnd, versionFilter, vietnamDay } from '../services/ideaIntegrity';
 import {
   buildActorFromRequest,
   diffIdeaChanges,
@@ -40,7 +40,6 @@ const DEFAULT_COLUMN_MAPPING: Record<string, string> = {
   'Quyết định phê duyệt': 'status', // Tên cột từ export
   'Tình trạng khen thưởng': 'rewardStatuses',
   'Reward Statuses': 'rewardStatuses',
-  'Tình trạng khen thưởng ': 'rewardStatuses', // có dấu cách cuối
   'Ghi chú': 'note',
   'Note': 'note',
   'Lý do không duy trì': 'note',
@@ -87,6 +86,10 @@ const DEFAULT_COLUMN_MAPPING: Record<string, string> = {
 // Excel serials use local wall time. Approval is an instant; other fields
 // represent Vietnamese calendar dates and are stored at UTC midnight.
 function parseExcelDate(value: unknown, approval: boolean, current: Date | null): Date | null {
+  if (value instanceof Date) {
+    if (!Number.isFinite(value.getTime())) return null;
+    return approval ? value : new Date(`${vietnamDay(value)!}T00:00:00Z`);
+  }
   if (typeof value === 'number') {
     if (!Number.isFinite(value) || value < 1 || value >= 2958466 || Math.floor(value) === 60) return null;
     const origin = Date.UTC(1899, 11, value < 60 ? 31 : 30);
@@ -94,26 +97,96 @@ function parseExcelDate(value: unknown, approval: boolean, current: Date | null)
     return new Date(ms - (approval ? 7 * 3600000 : 0));
   }
   const text = String(value).trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?)(Z|[+-]\d{2}:\d{2})?)?$/.exec(text);
-  const local = /^(?:(\d{1,2}:\d{2}:\d{2})\s+)?(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2}|\d{4}))?$/.exec(text);
-  if (!iso && !local) return null;
-  const day = Number(iso ? iso[3] : local![2]);
-  const month = Number(iso ? iso[2] : local![3]);
-  let year = Number(iso ? iso[1] : local![4] || vietnamDay(new Date())?.slice(0, 4));
-  if (year < 100) year += year > 50 ? 1900 : 2000;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/.exec(text);
+  const timeFirst = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s+(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2}|\d{4}))?$/.exec(text);
+  const dateFirst = /^(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2}|\d{4}))?(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(text);
+  if (!iso && !timeFirst && !dateFirst) return null;
+
+  let day: number;
+  let month: number;
+  let yearToken: string | undefined;
+  let hhStr: string | undefined;
+  let mmStr: string | undefined;
+  let ssStr: string | undefined;
+  let msStr: string | undefined;
+  let tzStr: string | undefined;
+  let isLocal = false;
+
+  if (iso) {
+    yearToken = iso[1];
+    month = Number(iso[2]);
+    day = Number(iso[3]);
+    hhStr = iso[4];
+    mmStr = iso[5];
+    ssStr = iso[6];
+    msStr = iso[7];
+    tzStr = iso[8];
+  } else if (timeFirst) {
+    isLocal = true;
+    hhStr = timeFirst[1];
+    mmStr = timeFirst[2];
+    ssStr = timeFirst[3];
+    day = Number(timeFirst[4]);
+    month = Number(timeFirst[5]);
+    yearToken = timeFirst[6];
+  } else {
+    isLocal = true;
+    day = Number(dateFirst![1]);
+    month = Number(dateFirst![2]);
+    yearToken = dateFirst![3];
+    hhStr = dateFirst![4];
+    mmStr = dateFirst![5];
+    ssStr = dateFirst![6];
+  }
+
+  let year: number;
+  if (!yearToken) {
+    year = Number(vietnamDay(new Date())?.slice(0, 4));
+  } else if (yearToken.length === 2) {
+    const yy = Number(yearToken);
+    year = yy > 50 ? 1900 + yy : 2000 + yy;
+  } else {
+    year = Number(yearToken);
+    if (year < 1000) return null;
+  }
+
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
   const ymd = date.toISOString().slice(0, 10);
-  const clock = iso ? iso[4] : local![1];
-  if (!clock && !approval) return date;
-  if (!clock && current && vietnamDay(current) === ymd) return current;
-  const time = clock?.length === 7 ? '0' + clock : clock || '00:00:00';
-  if (Number(time.split(':')[0]) > 23) return null;
-  const timestamp = new Date(ymd + 'T' + time + (iso?.[5] || '+07:00'));
+  const hasClock = hhStr !== undefined;
+  if (!hasClock && !approval) return date;
+  if (!hasClock && current && vietnamDay(current) === ymd) return current;
+
+  const hh = hasClock ? Number(hhStr) : 0;
+  const mm = hasClock ? Number(mmStr) : 0;
+  const ss = ssStr !== undefined ? Number(ssStr) : 0;
+  if (hh > 23 || mm > 59 || ss > 59) return null;
+
+  let tz = tzStr || '+07:00';
+  if (tz !== 'Z') {
+    const sign = tz[0];
+    const digits = tz.slice(1).replace(':', '');
+    const oh = Number(digits.slice(0, 2));
+    const om = Number(digits.slice(2, 4));
+    if (oh > 23 || om > 59) return null;
+    tz = `${sign}${digits.slice(0, 2)}:${digits.slice(2, 4)}`;
+  }
+
+  const msPart = msStr ? `.${msStr.slice(0, 3).padEnd(3, '0')}` : '';
+  const hhPad = String(hh).padStart(2, '0');
+  const mmPad = String(mm).padStart(2, '0');
+  const ssPad = String(ss).padStart(2, '0');
+  const timestamp = new Date(`${ymd}T${hhPad}:${mmPad}:${ssPad}${msPart}${tz}`);
   if (!Number.isFinite(timestamp.getTime())) return null;
   if (!approval) return new Date(vietnamDay(timestamp)! + 'T00:00:00Z');
-  // Previous exports displayed seconds only, so preserve subsecond precision.
-  if (local && current && Math.floor(current.getTime() / 1000) === timestamp.getTime() / 1000) return current;
+  if (isLocal && current) {
+    if (ssStr !== undefined && Math.floor(current.getTime() / 1000) === Math.floor(timestamp.getTime() / 1000)) {
+      return current;
+    }
+    if (ssStr === undefined && Math.floor(current.getTime() / 60000) === Math.floor(timestamp.getTime() / 60000)) {
+      return current;
+    }
+  }
   return timestamp;
 }
 
@@ -199,9 +272,19 @@ async function validateAndParseRow(
     }
   }
 
-  // RewardStatuses - Sửa logic kiểm tra cột
-  if (row['Tình trạng khen thưởng'] !== undefined || row['Reward Statuses'] !== undefined || row['rewardStatuses'] !== undefined) {
-    const rewardValue = row['Tình trạng khen thưởng'] ?? row['Reward Statuses'] ?? row['rewardStatuses'];
+  // RewardStatuses - Ưu tiên đọc theo columnMapping (hỗ trợ header có khoảng trắng/NBSP)
+  const rewardCol = columnMapping['rewardStatuses'];
+  if (
+    (rewardCol && row[rewardCol] !== undefined) ||
+    row['Tình trạng khen thưởng'] !== undefined ||
+    row['Reward Statuses'] !== undefined ||
+    row['rewardStatuses'] !== undefined
+  ) {
+    const rewardValue =
+      (rewardCol ? row[rewardCol] : undefined) ??
+      row['Tình trạng khen thưởng'] ??
+      row['Reward Statuses'] ??
+      row['rewardStatuses'];
     const currentRewards = (idea.rewardStatuses || []) as RewardStatus[];
 
     // LUÔN thêm vào diff (để hiển thị trong preview)
@@ -840,11 +923,12 @@ export const previewImport = async (req: Request, res: Response) => {
     const firstRow = rows[0];
     const columnMapping: Record<string, string> = {};
     
-    // Auto-detect mapping từ header
+    // Auto-detect mapping từ header (chuẩn hóa khoảng trắng/NBSP, cột đầu tiên thắng)
     Object.keys(firstRow).forEach(excelCol => {
-      const normalized = excelCol.trim();
-      if (DEFAULT_COLUMN_MAPPING[normalized]) {
-        columnMapping[DEFAULT_COLUMN_MAPPING[normalized]] = excelCol;
+      const normalized = excelCol.replace(/\u00A0/g, ' ').trim();
+      const mapped = DEFAULT_COLUMN_MAPPING[normalized];
+      if (mapped && !columnMapping[mapped]) {
+        columnMapping[mapped] = excelCol;
       }
     });
 
@@ -970,6 +1054,7 @@ export const commitImport = async (req: AuthRequest, res: Response) => {
           throw new Error(`Vui lòng xem trước lại mã ${row.ideaCode} trước khi nhập`);
         }
         const updateData: Record<string, any> = {};
+        const unsetFields: Record<string, 1> = {};
         for (const [key, value] of Object.entries(row.payload || {})) {
           const blank = value == null || value === '' || (Array.isArray(value) && !value.length);
           if (mode === 'patch' && blank) continue;
@@ -982,7 +1067,11 @@ export const commitImport = async (req: AuthRequest, res: Response) => {
           if (!sameFieldValue(key, actual, previous)) {
             throw new Error(`Mã ${row.ideaCode} đã thay đổi sau khi xem trước. Vui lòng tải lại file.`);
           }
-          updateData[key] = key === 'fbPosted' && value === null ? false : value;
+          if (key === 'rewardCalculationMethod' && blank) {
+            unsetFields.rewardCalculationMethod = 1;
+          } else {
+            updateData[key] = key === 'fbPosted' && value === null ? false : value;
+          }
         }
 
         // Xử lý rewardStatuses đặc biệt (merge hoặc replace)
@@ -997,14 +1086,25 @@ export const commitImport = async (req: AuthRequest, res: Response) => {
           // Nếu không phải merge thì replace (mặc định)
         }
 
-        const changes = diffIdeaChanges(beforeObj, { ...beforeObj, ...updateData });
+        const previewAfter: Record<string, any> = { ...beforeObj, ...updateData };
+        for (const unsetKey of Object.keys(unsetFields)) {
+          delete previewAfter[unsetKey];
+        }
+        const changes = diffIdeaChanges(beforeObj, previewAfter);
         if (!changes.length) {
           skippedCount++;
           continue;
         }
+        const mongoUpdate: Record<string, any> = {
+          $set: { ...updateData, updatedAt: new Date(), updatedBy: actor.username },
+          $inc: { __v: 1 },
+        };
+        if (Object.keys(unsetFields).length > 0) {
+          mongoUpdate.$unset = unsetFields;
+        }
         const updatedIdea = await Idea.findOneAndUpdate(
           { _id: idea._id, ...versionFilter(idea.__v ?? 0) },
-          { $set: { ...updateData, updatedAt: new Date(), updatedBy: actor.username }, $inc: { __v: 1 } },
+          mongoUpdate,
           { new: true, runValidators: true }
         );
         if (!updatedIdea) throw new Error(`Mã ${row.ideaCode} vừa thay đổi. Vui lòng xem trước lại.`);
@@ -1058,11 +1158,11 @@ export const exportErrors = async (req: Request, res: Response) => {
 
     const errorRows = session.rows.filter(r => r.status === ImportRowStatus.ERROR);
     
-    // Tạo Excel với các dòng lỗi
+    // Tạo Excel với các dòng lỗi (chặn công thức thật nhưng giữ text tiếng Việt)
     const wsData = errorRows.map(row => ({
       'Dòng': row.rowIndex,
-      'Mã ý tưởng': row.ideaCode,
-      'Lỗi': row.messages.join('; ')
+      'Mã ý tưởng': escapeSpreadsheetFormula(row.ideaCode),
+      'Lỗi': escapeSpreadsheetFormula(row.messages.join('; '))
     }));
 
     const ws = XLSX.utils.json_to_sheet(wsData);

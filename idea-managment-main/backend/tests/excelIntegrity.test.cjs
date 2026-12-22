@@ -122,3 +122,84 @@ test('changing only an Excel note preserves the exact original multiline text', 
   assert.equal(after.idea, text);
   assert.deepEqual(session.rows[0].payload, { note: 'Đã xem' });
 });
+
+test('BE-03: Excel overwrite clears rewardCalculationMethod via $unset while patch preserves it; null money round-trips cleanly', async () => {
+  const idea = await seed('METHOD-CLR', {
+    rewardCalculationMethod: 'TOOL_BASED',
+    benefitValue: null,
+    rewardAmount: null,
+  });
+  const patchSession = await preview([{
+    'Mã ý tưởng': 'METHOD-CLR',
+    'Phương thức tính thưởng': '',
+    'Giá trị làm lợi (VND)': '',
+    'Tiền thưởng (VND)': '',
+  }]);
+  const patchRes = await commit(patchSession, 'patch');
+  assert.equal(patchRes.summary.error, 0);
+  assert.equal(patchRes.summary.skipped, 1);
+  assert.equal((await Idea.findById(idea._id).lean()).rewardCalculationMethod, 'TOOL_BASED');
+
+  const overwriteSession = await preview([{
+    'Mã ý tưởng': 'METHOD-CLR',
+    'Phương thức tính thưởng': '',
+    'Giá trị làm lợi (VND)': '',
+    'Tiền thưởng (VND)': '',
+  }]);
+  const overwriteRes = await commit(overwriteSession, 'overwrite');
+  assert.equal(overwriteRes.summary.error, 0);
+  assert.equal(overwriteRes.summary.success, 1);
+  const after = await Idea.findById(idea._id).lean();
+  assert.equal(after.rewardCalculationMethod, undefined);
+  assert.equal(after.benefitValue, null);
+  assert.equal(after.rewardAmount, null);
+});
+
+test('BE-09: Excel header "Tình trạng khen thưởng " with trailing space is mapped and applied', async () => {
+  const idea = await seed('TRIM-REWARD', { rewardStatuses: [] });
+  const session = await preview([{
+    'Mã ý tưởng': 'TRIM-REWARD',
+    'Tình trạng khen thưởng ': 'Đã khen thưởng 50.000đ',
+  }]);
+  assert.equal(session.rows[0].status, 'WARNING');
+  assert.deepEqual(session.rows[0].payload.rewardStatuses, ['DA_KHEN_THUONG_50K']);
+  const res = await commit(session, 'patch');
+  assert.equal(res.summary.success, 1);
+  assert.deepEqual((await Idea.findById(idea._id).lean()).rewardStatuses, ['DA_KHEN_THUONG_50K']);
+});
+
+test('BE-10: parseExcelDate accepts DD/MM/YYYY HH:MM(:SS) and HH:MM DD/MM/YYYY, rejects 01/01/0000 and invalid clocks', async () => {
+  const validInputs = [
+    '11/12/2026 14:30',
+    '14:30 11/12/2026',
+    '11/12/2026 14:30:00',
+    '14:30:00 11/12/2026',
+    '2026-12-11T14:30:00+07:00',
+  ];
+  for (const [idx, val] of validInputs.entries()) {
+    const code = 'DT-OK-' + idx;
+    await seed(code);
+    const s = await preview([{ 'Mã ý tưởng': code, 'Ngày duyệt khen thưởng': val }]);
+    assert.equal(s.rows[0].status, 'WARNING', val);
+    assert.equal(new Date(s.rows[0].payload.rewardApprovalDate).toISOString(), '2026-12-11T07:30:00.000Z', val);
+  }
+  const invalidInputs = [
+    '01/01/0000',
+    '14:99:00 11/12/2026',
+    '11/12/2026 14:99',
+    '11/12/2026 14:30:99',
+    '31/02/2026 14:30',
+    '11/12/2026 14:30 garbage',
+  ];
+  for (const [idx, val] of invalidInputs.entries()) {
+    const code = 'DT-BAD-' + idx;
+    await seed(code);
+    const s = await preview([{ 'Mã ý tưởng': code, 'Ngày duyệt khen thưởng': val }]);
+    assert.equal(s.rows[0].status, 'ERROR', val);
+  }
+  const { formatVietnamIsoDate } = require('../dist/services/raceDataService');
+  assert.equal(formatVietnamIsoDate('2026-02-31T00:00:00Z'), '');
+  assert.equal(formatVietnamIsoDate('2026-02-29T12:00:00+07:00'), '');
+  assert.equal(formatVietnamIsoDate('2026-2-31'), '');
+  assert.equal(formatVietnamIsoDate('2026-12-11T17:30:00Z'), '2026-12-12');
+});

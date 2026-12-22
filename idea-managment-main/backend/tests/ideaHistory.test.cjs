@@ -318,6 +318,238 @@ test('a no-op save does not invalidate another editor; impossible ISO dates are 
   assert.equal((await update({signedDate:'2026-02-31T00:00:00Z'})).status,400);
 });
 
+test('BE-01 & BE-02: clearing rewardCalculationMethod unsets on PUT, omits on POST /admin, and rejects invalid enum', async () => {
+  const admin = await login();
+  const create = body => request('/api/ideas/admin', { ...admin, method: 'POST', body: { department: 'QA', idea: 'Method Test', ...body } });
+
+  const cNull = await create({ rewardCalculationMethod: null });
+  assert.equal(cNull.status, 201);
+  const cNullDoc = await Idea.findById((await cNull.json())._id).lean();
+  assert.equal(cNullDoc.rewardCalculationMethod, undefined);
+
+  const cEmpty = await create({ rewardCalculationMethod: '' });
+  assert.equal(cEmpty.status, 201);
+  const cEmptyDoc = await Idea.findById((await cEmpty.json())._id).lean();
+  assert.equal(cEmptyDoc.rewardCalculationMethod, undefined);
+
+  assert.equal((await create({ rewardCalculationMethod: 'INVALID_METHOD' })).status, 400);
+
+  const withMethod = await (await create({ rewardCalculationMethod: 'PERCENT_20' })).json();
+  const putNull = await request('/api/ideas/' + withMethod._id, {
+    ...admin, method: 'PUT', body: { __v: withMethod.__v, rewardCalculationMethod: null },
+  });
+  assert.equal(putNull.status, 200);
+  const afterNull = await Idea.findById(withMethod._id).lean();
+  assert.equal(afterNull.rewardCalculationMethod, undefined);
+  assert.equal(afterNull.__v, 1);
+
+  const lastHist = await IdeaHistory.findOne({ ideaId: withMethod._id, action: 'update' }).sort({ _id: -1 }).lean();
+  assert.equal(lastHist.changes[0].field, 'rewardCalculationMethod');
+  assert.equal(lastHist.changes[0].oldValue, 'PERCENT_20');
+  assert.equal(lastHist.changes[0].newValue, null);
+
+  // Repeat clear when already absent -> no-op, __v stays 1
+  const repeat = await request('/api/ideas/' + withMethod._id, {
+    ...admin, method: 'PUT', body: { __v: 1, rewardCalculationMethod: '' },
+  });
+  assert.equal(repeat.status, 200);
+  assert.equal((await repeat.json()).__v, 1);
+  assert.equal(await IdeaHistory.countDocuments({ ideaId: withMethod._id, action: 'update' }), 1);
+});
+
+test('BE-04, BE-05 & BE-08: no-op edits with unchanged fields, images or fbPosted do not bump __v; stale __v returns 409 with latest', async () => {
+  const admin = await login();
+  const doc = await Idea.collection.insertOne({
+    ideaCode: 'NOOP-LEGACY',
+    department: 'QA',
+    idea: 'Keep',
+    note: 'same',
+    status: 'TRIEN_KHAI',
+    rewardAmount: 50000,
+    beforeImagePath: '/uploads/existing.png',
+    submissionDate: new Date('2026-12-01T00:00:00Z'),
+    __v: 0,
+  });
+  const id = String(doc.insertedId);
+  const update = body => request('/api/ideas/' + id, { ...admin, method: 'PUT', body });
+
+  // Editor A sends unchanged fields + existing URL + afterImage: null (none exists) + fbPosted: false (legacy undefined)
+  const noopRes = await update({
+    __v: 0,
+    note: '  same  ',
+    status: 'TRIEN_KHAI',
+    rewardAmount: 50000,
+    beforeImage: 'https://idea.example.com/uploads/existing.png',
+    afterImage: null,
+    fbPosted: false,
+  });
+  assert.equal(noopRes.status, 200);
+  assert.equal((await noopRes.json()).__v, 0);
+  assert.equal((await Idea.findById(id).lean()).__v, 0);
+  assert.equal(await IdeaHistory.countDocuments({ ideaId: id }), 0);
+
+  // Concurrent Editor B with __v: 0 still succeeds (no false 409)
+  const realEdit = await update({ __v: 0, note: 'real edit' });
+  assert.equal(realEdit.status, 200);
+  assert.equal((await realEdit.json()).__v, 1);
+
+  // Stale no-op with __v: 0 returns 409 with latest (including image URL)
+  const staleRes = await update({ __v: 0, note: 'real edit' });
+  assert.equal(staleRes.status, 409);
+  const staleBody = await staleRes.json();
+  assert.equal(staleBody.latest.__v, 1);
+  assert.equal(staleBody.latest.note, 'real edit');
+  assert.equal(staleBody.latest.beforeImageUrl, 'https://idea.example.com/uploads/existing.png');
+
+  // Detail by code also transforms image URLs and sets Cache-Control: no-store
+  const detailRes = await request('/api/ideas/detail/code/NOOP-LEGACY', admin);
+  assert.equal(detailRes.status, 200);
+  assert.equal(detailRes.headers.get('cache-control'), 'no-store');
+  assert.equal((await detailRes.json()).beforeImageUrl, 'https://idea.example.com/uploads/existing.png');
+
+  // Legacy doc with fbPosted: true and no fbPostedDate does not invent fbPostedDate
+  const fbDoc = await Idea.collection.insertOne({
+    ideaCode: 'FB-LEGACY',
+    department: 'QA',
+    idea: 'FB Keep',
+    fbPosted: true,
+    submissionDate: new Date('2026-12-01T00:00:00Z'),
+    __v: 0,
+  });
+  const fbRes = await request('/api/ideas/' + String(fbDoc.insertedId), {
+    ...admin, method: 'PUT', body: { __v: 0, fbPosted: true },
+  });
+  assert.equal(fbRes.status, 200);
+  const fbAfter = await Idea.findById(fbDoc.insertedId).lean();
+  assert.equal(fbAfter.__v, 0);
+  assert.equal(fbAfter.fbPostedDate, undefined);
+  assert.equal(await IdeaHistory.countDocuments({ ideaId: fbDoc.insertedId }), 0);
+});
+
+test('BE-06: impossible calendar dates are rejected for rewardApprovalDate and all date fields', async () => {
+  const admin = await login();
+  const baseBody = { department: 'QA', idea: 'Date Validation' };
+  for (const field of ['rewardApprovalDate', 'signedDate', 'fbPostedDate', 'expectedCompletionDate']) {
+    const postBad = await request('/api/ideas/admin', {
+      ...admin, method: 'POST', body: { ...baseBody, [field]: '2026-02-31T00:00:00Z' },
+    });
+    assert.equal(postBad.status, 400, `POST ${field} should reject 2026-02-31`);
+  }
+  const created = await (await request('/api/ideas/admin', {
+    ...admin, method: 'POST', body: { ...baseBody, rewardApprovalDate: '2026-12-17T01:00:00.123456+07:00' },
+  })).json();
+  assert.ok(created._id);
+  assert.equal(created.rewardApprovalDate, '2026-12-16T18:00:00.123Z');
+
+  for (const field of ['rewardApprovalDate', 'signedDate', 'fbPostedDate', 'expectedCompletionDate']) {
+    const putBad = await request('/api/ideas/' + created._id, {
+      ...admin, method: 'PUT', body: { __v: 0, [field]: '2026-02-31T00:00:00Z' },
+    });
+    assert.equal(putBad.status, 400, `PUT ${field} should reject 2026-02-31`);
+  }
+  assert.equal((await request('/api/ideas/' + created._id, {
+    ...admin, method: 'PUT', body: { __v: 0, rewardApprovalDate: '2026-04-31T08:00:00Z' },
+  })).status, 400);
+  const okLeap = await request('/api/ideas/' + created._id, {
+    ...admin, method: 'PUT', body: { __v: 0, rewardApprovalDate: '2024-02-29T14:30:00+07:00' },
+  });
+  assert.equal(okLeap.status, 200);
+  assert.equal((await okLeap.json()).rewardApprovalDate, '2024-02-29T07:30:00.000Z');
+});
+
+test('BE-07: clearing benefitValue/rewardAmount stores explicit null distinct from 0, while public submit keeps 0', async () => {
+  const admin = await login();
+  const pubRes = await request('/api/ideas', { method: 'POST', body: { department: 'QA', idea: 'Public zero' } });
+  assert.equal(pubRes.status, 201);
+  const pubDoc = await Idea.findOne({ ideaCode: (await pubRes.json()).ideaCode }).lean();
+  assert.equal(pubDoc.benefitValue, 0);
+  assert.equal(pubDoc.rewardAmount, 0);
+
+  const created = await (await request('/api/ideas/admin', {
+    ...admin, method: 'POST', body: { department: 'QA', idea: 'Money Test', benefitValue: 1500000.5, rewardAmount: 50000 },
+  })).json();
+  assert.equal(created.benefitValue, 1500000.5);
+  assert.equal(created.rewardAmount, 50000);
+
+  // Fractional rewardAmount / negative / non-numeric -> 400
+  for (const bad of [{ rewardAmount: 50000.5 }, { rewardAmount: -1 }, { rewardAmount: '123abc' }, { benefitValue: -5 }]) {
+    assert.equal((await request('/api/ideas/' + created._id, { ...admin, method: 'PUT', body: { __v: 0, ...bad } })).status, 400);
+  }
+
+  // Admin POST with empty string / null money persists explicit null (not default 0)
+  const adminNullCreated = await (await request('/api/ideas/admin', {
+    ...admin,
+    method: 'POST',
+    body: {
+      fullName: 'Null Money Admin',
+      department: 'QA',
+      idea: 'Empty money on admin create',
+      benefitValue: '',
+      rewardAmount: null,
+    },
+  })).json();
+  const adminNullInDb = await Idea.findById(adminNullCreated._id).lean();
+  assert.equal(adminNullInDb.benefitValue, null);
+  assert.equal(adminNullInDb.rewardAmount, null);
+
+  // Clear via empty string -> explicit null (logged as diff)
+  const clr1 = await request('/api/ideas/' + created._id, {
+    ...admin, method: 'PUT', body: { __v: 0, benefitValue: '', rewardAmount: '' },
+  });
+  assert.equal(clr1.status, 200);
+  const afterClr1 = await Idea.findById(created._id).lean();
+  assert.equal(afterClr1.benefitValue, null);
+  assert.equal(afterClr1.rewardAmount, null);
+  assert.equal(afterClr1.__v, 1);
+
+  // Repeat clear with null -> no-op
+  const clrRepeat = await request('/api/ideas/' + created._id, {
+    ...admin, method: 'PUT', body: { __v: 1, benefitValue: null, rewardAmount: null },
+  });
+  assert.equal(clrRepeat.status, 200);
+  assert.equal((await clrRepeat.json()).__v, 1);
+
+  // 0 -> null MUST record a history diff
+  await request('/api/ideas/' + created._id, {
+    ...admin, method: 'PUT', body: { __v: 1, rewardAmount: 0 },
+  });
+  const zeroToNull = await request('/api/ideas/' + created._id, {
+    ...admin, method: 'PUT', body: { __v: 2, rewardAmount: null },
+  });
+  assert.equal(zeroToNull.status, 200);
+  const lastHist = await IdeaHistory.findOne({ ideaId: created._id, action: 'update' }).sort({ _id: -1 }).lean();
+  assert.equal(lastHist.changes[0].field, 'rewardAmount');
+  assert.equal(lastHist.changes[0].oldValue, 0);
+  assert.equal(lastHist.changes[0].newValue, null);
+});
+
+test('BE-13: updateIdea cleans up first saved image when second image upload fails', async t => {
+  const admin = await login();
+  const created = await Idea.create({ ideaCode: 'IMG-ROLLBACK', department: 'QA', idea: 'Test' });
+  const storage = require('../dist/services/imageStorageService');
+  const fsMod = require('fs/promises');
+  const pathMod = require('path');
+  const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  let calls = 0;
+  let firstSaved = null;
+  const origSave = storage.saveBase64ToFile;
+  t.mock.method(storage, 'saveBase64ToFile', async (...args) => {
+    calls += 1;
+    if (calls === 1) {
+      firstSaved = await origSave(...args);
+      return firstSaved;
+    }
+    throw new Error('simulated second upload failure');
+  });
+
+  const res = await request('/api/ideas/' + created._id, {
+    ...admin, method: 'PUT', body: { __v: 0, beforeImage: validPng, afterImage: validPng },
+  });
+  assert.equal(res.status, 500);
+  assert.ok(firstSaved);
+  await assert.rejects(fsMod.access(pathMod.join(process.env.UPLOAD_DIR, pathMod.basename(firstSaved))));
+});
+
 test('concurrent image writes in the same millisecond use distinct files', async t => {
   const {saveBase64ToFile}=require('../dist/services/imageStorageService');
   t.mock.method(Date,'now',()=>123456789);

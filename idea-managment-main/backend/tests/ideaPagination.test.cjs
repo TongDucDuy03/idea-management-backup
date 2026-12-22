@@ -81,3 +81,45 @@ test('Make import continuation respects timestamp ties, inclusive bounds and mal
     await db.stop();
   }
 });
+
+test('BE-11: Make realtime paginates legacy ideas missing submissionDate with and without upper bound', async () => {
+  const db = await MongoMemoryServer.create();
+  try {
+    await mongoose.connect(db.getUri());
+    const d1 = new Date('2026-12-10T00:00:00.000Z');
+    const d2 = new Date('2026-12-15T00:00:00.000Z');
+    await Idea.collection.insertMany([
+      { ideaCode: 'NULL-1', department: 'QA', idea: 'No date 1' },
+      { ideaCode: 'NULL-2', department: 'QA', idea: 'No date 2', submissionDate: null },
+      { ideaCode: 'DATE-1', department: 'QA', idea: 'Has date 1', submissionDate: d1 },
+      { ideaCode: 'DATE-2', department: 'QA', idea: 'Has date 2', submissionDate: d2 },
+    ]);
+
+    const page = options => fetchRealtimeData({ source: 'ideas', limit: 1, baseUrl: '', ...options });
+
+    // Without `to` bound: walks all 4 docs without crashing or repeating
+    const allCodes = [];
+    let after;
+    for (let i = 0; i < 6; i++) {
+      const res = await page(after ? { after } : {});
+      if (res.data.length === 0) break;
+      allCodes.push(res.data[0].ideaCode);
+      after = res.nextCursor;
+    }
+    assert.deepEqual(allCodes, ['NULL-1', 'NULL-2', 'DATE-1', 'DATE-2']);
+
+    // With `to=d1`: initial page with outer `$lte` excludes null submissionDates;
+    // when starting from `after=null.<id>` with `to=d1`, finishes remaining nulls then dated rows <= d1
+    const firstAll = await page({});
+    assert.equal(firstAll.data[0].ideaCode, 'NULL-1');
+    const boundedFromNull = await page({ after: firstAll.nextCursor, to: d1 });
+    assert.equal(boundedFromNull.data[0].ideaCode, 'NULL-2');
+    const boundedToDate = await page({ after: boundedFromNull.nextCursor, to: d1 });
+    assert.equal(boundedToDate.data[0].ideaCode, 'DATE-1');
+    const boundedEnd = await page({ after: boundedToDate.nextCursor, to: d1 });
+    assert.equal(boundedEnd.data.length, 0);
+  } finally {
+    await mongoose.disconnect();
+    await db.stop();
+  }
+});

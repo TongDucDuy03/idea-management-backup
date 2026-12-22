@@ -80,8 +80,18 @@ const DATE_FIELDS = new Set([
 ]);
 
 const NUMBER_FIELDS = new Set(['benefitValue', 'rewardAmount']);
+const BOOLEAN_FIELDS = new Set(['isPaid', 'fbPosted']);
 
 function normalizeValue(field: string, value: unknown): any {
+  if (BOOLEAN_FIELDS.has(field)) {
+    return Boolean(value);
+  }
+
+  if (field === 'rewardStatuses') {
+    if (!Array.isArray(value) || value.length === 0) return [];
+    return [...new Set(value.map((item) => String(item).trim()).filter(Boolean))].sort();
+  }
+
   if (value === null || value === undefined) return null;
 
   if (DATE_FIELDS.has(field)) {
@@ -92,17 +102,8 @@ function normalizeValue(field: string, value: unknown): any {
     return vietnamDay(value);
   }
 
-  if (field === 'rewardStatuses') {
-    if (!Array.isArray(value) || value.length === 0) return [];
-    return [...new Set(value.map((item) => String(item).trim()).filter(Boolean))].sort();
-  }
-
-  if (field === 'isPaid') {
-    return Boolean(value);
-  }
-
   if (NUMBER_FIELDS.has(field)) {
-    if (value === '') return 0;
+    if (typeof value === 'string' && value.trim() === '') return null;
     const num = Number(value);
     return Number.isFinite(num) ? num : null;
   }

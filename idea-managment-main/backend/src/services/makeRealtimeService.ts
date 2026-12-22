@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Idea, { IIdea } from '../models/Idea';
 import ImportSession, { IImportSession } from '../models/ImportSession';
 import { ensureIdeaImagePaths } from './imageStorageService';
@@ -30,8 +31,12 @@ export class InvalidRealtimeCursor extends Error {
 }
 
 /** Keep the legacy ISO cursor, plus an exact position when multiple rows share a timestamp. */
-function pagePosition(date: Date, id: unknown) {
-  return { cursor: date.toISOString(), nextCursor: `${date.getTime()}.${id}` };
+function pagePosition(date: unknown, id: unknown) {
+  const parsed = date instanceof Date ? date : date ? new Date(String(date)) : null;
+  if (parsed && Number.isFinite(parsed.getTime())) {
+    return { cursor: parsed.toISOString(), nextCursor: `${parsed.getTime()}.${id}` };
+  }
+  return { nextCursor: `null.${id}` };
 }
 
 function timeQuery(field: 'submissionDate' | 'createdAt', { from, to, since, after }: RealtimeQueryParams) {
@@ -39,15 +44,28 @@ function timeQuery(field: 'submissionDate' | 'createdAt', { from, to, since, aft
   const bounds: Record<string, Date> = {};
   if (to) bounds.$lte = to;
   if (after !== undefined) {
-    const match = /^(-?\d{1,16})\.([a-f\d]{24})$/i.exec(after);
+    const match = /^(null|-?\d{1,16})\.([a-f\d]{24})$/i.exec(after);
     if (!match) throw new InvalidRealtimeCursor();
+    const cursorId = new mongoose.Types.ObjectId(match[2]);
+    if (from) bounds.$gte = from;
+    if (match[1].toLowerCase() === 'null') {
+      const dateBranch: Record<string, unknown> = { $type: 'date', ...bounds };
+      if (from) {
+        query[field] = dateBranch;
+      } else {
+        query.$or = [
+          { [field]: null, _id: { $gt: cursorId } },
+          { [field]: dateBranch },
+        ];
+      }
+      return query;
+    }
     const time = new Date(Number(match[1]));
     if (Number.isNaN(time.getTime())) throw new InvalidRealtimeCursor();
     query.$or = [
       { [field]: { $gt: time } },
-      { [field]: time, _id: { $gt: match[2] } },
+      { [field]: time, _id: { $gt: cursorId } },
     ];
-    if (from) bounds.$gte = from;
   } else if (since) {
     // Keep the legacy inclusive timestamp contract; use after for exact continuation.
     bounds.$gte = since;

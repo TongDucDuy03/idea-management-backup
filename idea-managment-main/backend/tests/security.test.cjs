@@ -255,6 +255,43 @@ test('parser rejects malformed files and excessive worksheet dimensions', async 
   await assert.rejects(parseExcel(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' })), /5000/);
 });
 
+test('BE-12: parseSheetIsoDate converts ISO+Z to Vietnam day and rejects trailing garbage; formatVietnamIsoDate rejects 2026-02-31', () => {
+  const { parseSheetIsoDate, formatVietnamIsoDate } = require('../dist/services/raceDataService');
+  assert.equal(parseSheetIsoDate('2026-12-19T20:00:00.000Z'), '2026-12-20');
+  assert.equal(parseSheetIsoDate('2026-12-19T16:59:59.999Z'), '2026-12-19');
+  assert.equal(parseSheetIsoDate('2026-12-19T17:00:00.000Z'), '2026-12-20');
+  assert.equal(parseSheetIsoDate('2026-12-20T01:00:00+07:00'), '2026-12-20');
+  assert.equal(parseSheetIsoDate('2026-12-10 garbage'), '');
+  assert.equal(parseSheetIsoDate('10/12/2026 14:30 garbage', 'DMY'), '');
+  assert.equal(parseSheetIsoDate('10/12/2026 99:99', 'DMY'), '');
+  assert.equal(parseSheetIsoDate('05/11/2026', 'DMY'), '2026-11-05');
+  assert.equal(formatVietnamIsoDate('2026-02-31'), '');
+  assert.equal(formatVietnamIsoDate('2026-12-19T20:00:00.000Z'), '2026-12-20');
+});
+
+test('BE-14: exportErrors neutralizes real formulas while keeping Vietnamese bullet text intact', async () => {
+  const ImportSession = require('../dist/models/ImportSession').default;
+  const session = await ImportSession.create({
+    fileName: 'err.xlsx',
+    rows: [
+      { rowIndex: 2, ideaCode: '=HYPERLINK("https://evil.test","click")', status: 'ERROR', payload: {}, messages: ['+cmd|"/C calc"!A0'] },
+      { rowIndex: 3, ideaCode: ' =1+1', status: 'ERROR', payload: {}, messages: ['- Giảm thời gian thao tác'] },
+    ],
+  });
+  const auth = await login('admin');
+  const res = await request('/api/imports/' + session._id + '/export-errors', auth);
+  assert.equal(res.status, 200);
+  const buf = Buffer.from(await res.arrayBuffer());
+  const wb = XLSX.read(buf, { type: 'buffer' });
+  const ws = wb.Sheets['Lỗi'];
+  assert.equal(ws.B2.t, 's');
+  assert.equal(ws.B2.f, undefined);
+  assert.equal(ws.B2.v, '\'=HYPERLINK("https://evil.test","click")');
+  assert.equal(ws.C2.v, '\'+cmd|"/C calc"!A0');
+  assert.equal(ws.B3.v, '\' =1+1');
+  assert.equal(ws.C3.v, '- Giảm thời gian thao tác');
+});
+
 test('image storage rejects active formats and mismatched raster signatures', () => {
   const { parseDataUrl } = require('../dist/services/imageStorageService');
   assert.equal(parseDataUrl('data:image/svg+xml;base64,' + Buffer.from('<svg onload="alert(1)"/>').toString('base64')), null);

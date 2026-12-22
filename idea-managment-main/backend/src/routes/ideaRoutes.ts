@@ -1,5 +1,6 @@
 import express from 'express';
-import { getAllIdeas, getPublicIdeas, getRaceData, createIdea, updateIdea, deleteIdea, updatePaymentStatus, getIdeaStats, getIdeaHistory, getRecentIdeaHistory } from '../controllers/ideaController';
+import { getAllIdeas, getPublicIdeas, getRaceData, createIdea, updateIdea, deleteIdea, updatePaymentStatus, getIdeaStats, getIdeaHistory, getRecentIdeaHistory, transformIdeaWithImageUrls } from '../controllers/ideaController';
+import { assetBaseUrl as configuredAssetBaseUrl } from '../config/security';
 import { getRaceConfigHandler, updateRaceConfigHandler, resetRaceConfigHandler } from '../controllers/raceConfigController';
 import Idea from '../models/Idea';
 import { auth, requireRole } from '../middleware/auth';
@@ -42,8 +43,9 @@ router.get('/', requireRole('admin'), getAllIdeas);
 router.get('/detail/code/:ideaCode', requireRole('admin'), async (req, res, next) => {
   try {
     const idea = await Idea.findOne({ ideaCode: req.params.ideaCode });
+    res.setHeader('Cache-Control', 'no-store');
     if (!idea) { res.status(404).json({ message: 'Không tìm thấy ý tưởng' }); return; }
-    res.json(idea);
+    res.json(transformIdeaWithImageUrls(idea, configuredAssetBaseUrl()));
   } catch (error) { next(error); }
 });
 router.get('/:id/history', requireRole('admin'), getIdeaHistory);

@@ -174,21 +174,55 @@ export function parseSheetIsoDate(
   const s = String(val ?? '').trim();
   if (!s) return '';
 
-  // YYYY-MM-DD (optionally followed by space or T and time)
-  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|[T\s])/);
+  // YYYY-MM-DD (optionally followed by space/T, valid time, and optional timezone)
+  const isoMatch = s.match(
+    /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/i
+  );
   if (isoMatch) {
     const y = Number(isoMatch[1]);
     const m = Number(isoMatch[2]);
     const d = Number(isoMatch[3]);
-    if (isValidCalendarDate(y, m, d)) return toIsoDateString(y, m, d);
-    return '';
+    if (!isValidCalendarDate(y, m, d)) return '';
+    if (isoMatch[4] !== undefined) {
+      const hh = Number(isoMatch[4]);
+      const mm = Number(isoMatch[5]);
+      const ss = isoMatch[6] !== undefined ? Number(isoMatch[6]) : 0;
+      if (hh > 23 || mm > 59 || ss > 59) return '';
+      if (isoMatch[8]) {
+        let tz = isoMatch[8].toUpperCase();
+        if (tz !== 'Z') {
+          const sign = tz[0];
+          const digits = tz.slice(1).replace(':', '');
+          const oh = Number(digits.slice(0, 2));
+          const om = Number(digits.slice(2, 4));
+          if (oh > 23 || om > 59) return '';
+          tz = `${sign}${digits.slice(0, 2)}:${digits.slice(2, 4)}`;
+        }
+        const msPart = isoMatch[7] ? `.${isoMatch[7].slice(0, 3).padEnd(3, '0')}` : '';
+        const dt = new Date(
+          `${toIsoDateString(y, m, d)}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}${msPart}${tz}`
+        );
+        if (Number.isNaN(dt.getTime())) return '';
+        return new Date(dt.getTime() + VN_OFFSET_MS).toISOString().slice(0, 10);
+      }
+    }
+    return toIsoDateString(y, m, d);
   }
 
   // Resolve ambiguous dates using the source order; only fall back for unambiguous dates.
   const partsMatch = s.match(
-    /^(\d{1,2})([/-])(\d{1,2})\2(\d{4})(?:$|\s+\d{1,2}:\d{2}(?::\d{2})?)/
+    /^(\d{1,2})([/-])(\d{1,2})\2(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?$/i
   );
   if (!partsMatch) return '';
+
+  if (partsMatch[5] !== undefined) {
+    const hh = Number(partsMatch[5]);
+    const mm = Number(partsMatch[6]);
+    const ss = partsMatch[7] !== undefined ? Number(partsMatch[7]) : 0;
+    const ampm = partsMatch[8];
+    if (ampm ? (hh < 1 || hh > 12) : hh > 23) return '';
+    if (mm > 59 || ss > 59) return '';
+  }
 
   const p1 = Number(partsMatch[1]);
   const p2 = Number(partsMatch[3]);
@@ -203,12 +237,16 @@ export function formatVietnamIsoDate(val?: Date | string | null): string {
   if (!val) return '';
   if (typeof val === 'string') {
     const trimmed = val.trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-      return trimmed;
+    const ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+    if (ymd) {
+      return isValidCalendarDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3])) ? trimmed : '';
     }
     const parsed = parseSheetIsoDate(trimmed);
-    if (parsed && !/[T\s]\d{1,2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)) {
+    if (parsed) {
       return parsed;
+    }
+    if (/^\d{4}-\d{1,2}-\d{1,2}(?:$|[T\s])/.test(trimmed) || /^\d{1,2}[/-]\d{1,2}[/-]\d{4}/.test(trimmed)) {
+      return '';
     }
   }
   const d = val instanceof Date ? val : new Date(val);

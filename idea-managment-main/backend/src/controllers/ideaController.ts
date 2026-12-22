@@ -1,4 +1,4 @@
-import { versionFilter, hasRewardConflict, isValidVnd, vietnamDay } from '../services/ideaIntegrity';
+import { versionFilter, hasRewardConflict, isValidVnd, parseStrictIsoTimestamp, vietnamDay } from '../services/ideaIntegrity';
 import { assetBaseUrl as configuredAssetBaseUrl } from '../config/security';
 import { AuthRequest } from '../middleware/auth';
 import { Request, Response } from 'express';
@@ -141,7 +141,7 @@ function buildImageUrl(rawPath: string | undefined, baseUrl: string): string | n
   return `${base}${pathPart}`;
 }
 
-function transformIdeaWithImageUrls(idea: any, baseUrl: string): any {
+export function transformIdeaWithImageUrls(idea: any, baseUrl: string): any {
   const result = { ...idea.toObject ? idea.toObject() : idea };
 
   // Ưu tiên: beforeImageUrl/afterImageUrl (nếu có), sau đó build từ path, cuối cùng fallback về base64 cũ
@@ -173,13 +173,22 @@ function validateIdeaFields(fields: Record<string, any>, creating = false): stri
   for (const key of ['rewardAmount', 'benefitValue']) {
     if (!(key in fields)) continue;
     const raw = fields[key];
-    const amount = typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw) : raw;
+    if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+      fields[key] = null;
+      continue;
+    }
+    const amount = typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw.trim()) : raw;
     if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0 ||
-        (key === 'rewardAmount' && !isValidVnd(amount))) return 'Giá trị tiền không hợp lệ';
+        amount > Number.MAX_SAFE_INTEGER || (key === 'rewardAmount' && !isValidVnd(amount))) return 'Giá trị tiền không hợp lệ';
     fields[key] = amount;
   }
   if ('rewardStatuses' in fields && (!Array.isArray(fields.rewardStatuses) || hasRewardConflict(fields.rewardStatuses))) {
     return 'Tình trạng khen thưởng không hợp lệ hoặc mâu thuẫn';
+  }
+  if (fields.rewardApprovalDate != null && fields.rewardApprovalDate !== '') {
+    const parsed = parseStrictIsoTimestamp(fields.rewardApprovalDate);
+    if (!parsed) return 'Ngày duyệt khen thưởng không hợp lệ';
+    fields.rewardApprovalDate = parsed;
   }
   for (const key of ['signedDate', 'fbPostedDate', 'expectedCompletionDate']) {
     if (fields[key] == null || fields[key] === '') continue;
@@ -257,6 +266,14 @@ export const createIdea = async (req: AuthRequest, res: Response) => {
     let adminExtras: Record<string, any> = {};
     if (req.user) {
       adminExtras = pickUpdatableFields(req.body);
+      if (Object.prototype.hasOwnProperty.call(adminExtras, 'rewardCalculationMethod')) {
+        const rawMethod = adminExtras.rewardCalculationMethod;
+        if (rawMethod === null || rawMethod === undefined || (typeof rawMethod === 'string' && rawMethod.trim() === '')) {
+          delete adminExtras.rewardCalculationMethod;
+        } else if (typeof rawMethod === 'string') {
+          adminExtras.rewardCalculationMethod = rawMethod.trim();
+        }
+      }
       if (req.body?.laborType !== undefined) {
         adminExtras.laborType = normalizeLaborType(req.body.laborType);
       }
@@ -293,8 +310,12 @@ export const createIdea = async (req: AuthRequest, res: Response) => {
       status: ideaStatus,
       implementationDepartment,
       note,
-      benefitValue: benefitValue || 0,
-      rewardAmount: rewardAmount || 0,
+      benefitValue: req.user
+        ? (benefitValue === undefined ? 0 : benefitValue)
+        : 0,
+      rewardAmount: req.user
+        ? (rewardAmount === undefined ? 0 : rewardAmount)
+        : 0,
       rewardApprovalDate: rewardApprovalDate ? new Date(rewardApprovalDate) : undefined,
       implementationStatus,
       expectedCompletionDate: expectedCompletionDate ? new Date(expectedCompletionDate) : undefined,
@@ -637,42 +658,59 @@ export const updatePaymentStatus = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Không tìm thấy ý tưởng' });
     }
 
-    const actor = buildActorFromRequest(req, { username: 'admin', role: 'system' });
-    const hasChanged = Boolean(existing.isPaid) !== isPaid;
-    const updatePayload: Record<string, any> = { isPaid };
-    if (hasChanged) {
-      updatePayload.updatedAt = new Date();
-      updatePayload.updatedBy = actor.username;
+    const version = existing.__v ?? 0;
+    if (req.body?.__v !== undefined && req.body.__v !== version) {
+      return res.status(409).json({
+        message: EDIT_CONFLICT,
+        latest: transformIdeaWithImageUrls(existing, configuredAssetBaseUrl()),
+      });
     }
 
+    const actor = buildActorFromRequest(req, { username: 'admin', role: 'system' });
+    const hasChanged = Boolean(existing.isPaid) !== isPaid;
+    if (!hasChanged) {
+      return res.json(transformIdeaWithImageUrls(existing, configuredAssetBaseUrl()));
+    }
+
+    const updatePayload: Record<string, any> = {
+      isPaid,
+      updatedAt: new Date(),
+      updatedBy: actor.username,
+    };
+
     const updatedIdea = await Idea.findOneAndUpdate(
-      { _id: id, ...versionFilter(existing.__v ?? 0) },
-      hasChanged ? { ...updatePayload, $inc: { __v: 1 } } : updatePayload,
+      { _id: id, ...versionFilter(version) },
+      { $set: updatePayload, $inc: { __v: 1 } },
       { new: true }
     );
 
-    if (!updatedIdea) return res.status(409).json({ message: EDIT_CONFLICT });
-
-    if (hasChanged) {
-      await recordIdeaHistory({
-        ideaId: updatedIdea._id,
-        ideaCode: updatedIdea.ideaCode,
-        action: 'payment_update',
-        source: 'payment_toggle',
-        actor,
-        changes: [
-          {
-            field: 'isPaid',
-            label: 'Đã thanh toán',
-            oldValue: Boolean(existing.isPaid),
-            newValue: isPaid,
-          },
-        ],
-      });
-      await enqueueIdeaPushToSheet(updatedIdea);
+    if (!updatedIdea) {
+      const latestDoc = await Idea.findById(id);
+      return res.status(409).json(
+        latestDoc
+          ? { message: EDIT_CONFLICT, latest: transformIdeaWithImageUrls(latestDoc, configuredAssetBaseUrl()) }
+          : { message: EDIT_CONFLICT, latest: null, deleted: true }
+      );
     }
 
-    res.json(updatedIdea);
+    await recordIdeaHistory({
+      ideaId: updatedIdea._id,
+      ideaCode: updatedIdea.ideaCode,
+      action: 'payment_update',
+      source: 'payment_toggle',
+      actor,
+      changes: [
+        {
+          field: 'isPaid',
+          label: 'Đã thanh toán',
+          oldValue: Boolean(existing.isPaid),
+          newValue: isPaid,
+        },
+      ],
+    });
+    await enqueueIdeaPushToSheet(updatedIdea);
+
+    res.json(transformIdeaWithImageUrls(updatedIdea, configuredAssetBaseUrl()));
   } catch (error: any) {
     if (error?.name === 'ValidationError' || error?.name === 'CastError') return res.status(400).json({ message: 'Dữ liệu không hợp lệ' });
     console.error('[IDEA] Error updating payment status:', error);
@@ -707,10 +745,25 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
     // Chỉ nhận các trường nằm trong whitelist (chống mass assignment)
     const version = existing.__v ?? 0;
     if (req.body?.__v !== undefined && req.body.__v !== version) {
-      return res.status(409).json({ message: EDIT_CONFLICT });
+      return res.status(409).json({
+        message: EDIT_CONFLICT,
+        latest: transformIdeaWithImageUrls(existing, configuredAssetBaseUrl()),
+      });
     }
     const updateData: any = pickUpdatableFields(req.body || {});
     if (!Object.keys(updateData).length) return res.json(transformIdeaWithImageUrls(existing, configuredAssetBaseUrl()));
+    const unsetFields: Record<string, 1> = {};
+    if (Object.prototype.hasOwnProperty.call(updateData, 'rewardCalculationMethod')) {
+      const rawMethod = updateData.rewardCalculationMethod;
+      if (rawMethod === null || rawMethod === undefined || (typeof rawMethod === 'string' && rawMethod.trim() === '')) {
+        delete updateData.rewardCalculationMethod;
+        if (existing.rewardCalculationMethod !== undefined) {
+          unsetFields.rewardCalculationMethod = 1;
+        }
+      } else if (typeof rawMethod === 'string') {
+        updateData.rewardCalculationMethod = rawMethod.trim();
+      }
+    }
     const validation = validateIdeaFields(updateData);
     if (validation) return res.status(400).json({ message: validation });
     if (Object.prototype.hasOwnProperty.call(updateData, 'laborType')) {
@@ -722,10 +775,13 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
     if (Object.prototype.hasOwnProperty.call(updateData, 'fbPosted')) {
       updateData.fbPosted = Boolean(updateData.fbPosted);
     }
+    const clearedFbDateExplicitly =
+      Object.prototype.hasOwnProperty.call(updateData, 'fbPostedDate') && !updateData.fbPostedDate;
     if (Object.prototype.hasOwnProperty.call(updateData, 'fbPostedDate')) {
       updateData.fbPostedDate = updateData.fbPostedDate ? new Date(updateData.fbPostedDate) : null;
     }
-    if (updateData.fbPosted === true && !updateData.fbPostedDate && !existing.fbPostedDate) {
+    const fbFlippedToTrue = updateData.fbPosted === true && !Boolean(existing.fbPosted);
+    if (fbFlippedToTrue && !updateData.fbPostedDate && !existing.fbPostedDate && !clearedFbDateExplicitly) {
       updateData.fbPostedDate = new Date();
     }
     if (Object.prototype.hasOwnProperty.call(updateData, 'fbPostUrl')) {
@@ -751,14 +807,17 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
     }
 
     // Validate before changing any files; a rejected edit must preserve old media.
-    await new Idea({ ...existing.toObject<IIdea>(), ...updateData }).validate();
+    const validationDoc: Record<string, any> = { ...existing.toObject<IIdea>(), ...updateData };
+    for (const unsetKey of Object.keys(unsetFields)) {
+      delete validationDoc[unsetKey];
+    }
+    await new Idea(validationDoc).validate();
     for (const field of ['beforeImage', 'afterImage']) {
       if (isBase64DataUrl(updateData[field]) && !parseDataUrl(updateData[field])) {
         return res.status(400).json({ message: 'Ảnh không hợp lệ' });
       }
     }
     const filesToDelete = new Set<string>();
-    const unsetFields: Record<string, 1> = {};
 
     // Xử lý beforeImage & beforeImagePath
     // undefined → field not sent, ảnh không thay đổi → giữ nguyên
@@ -769,13 +828,15 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
       // Không gửi field → giữ nguyên, không làm gì
       delete updateData.beforeImage;
     } else if (updateData.beforeImage === null || updateData.beforeImage === '') {
-      if (existing.beforeImagePath) {
-        filesToDelete.add(existing.beforeImagePath);
-      }
       delete updateData.beforeImage;
-      delete updateData.beforeImagePath;
-      unsetFields.beforeImage = 1;
-      unsetFields.beforeImagePath = 1;
+      if (existing.beforeImagePath || existing.beforeImage) {
+        if (existing.beforeImagePath) {
+          filesToDelete.add(existing.beforeImagePath);
+        }
+        delete updateData.beforeImagePath;
+        unsetFields.beforeImage = 1;
+        unsetFields.beforeImagePath = 1;
+      }
     } else if (isBase64DataUrl(updateData.beforeImage)) {
       try {
         const newPath = await saveBase64ToFile(
@@ -802,13 +863,15 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
     if (updateData.afterImage === undefined) {
       delete updateData.afterImage;
     } else if (updateData.afterImage === null || updateData.afterImage === '') {
-      if (existing.afterImagePath) {
-        filesToDelete.add(existing.afterImagePath);
-      }
       delete updateData.afterImage;
-      delete updateData.afterImagePath;
-      unsetFields.afterImage = 1;
-      unsetFields.afterImagePath = 1;
+      if (existing.afterImagePath || existing.afterImage) {
+        if (existing.afterImagePath) {
+          filesToDelete.add(existing.afterImagePath);
+        }
+        delete updateData.afterImagePath;
+        unsetFields.afterImage = 1;
+        unsetFields.afterImagePath = 1;
+      }
     } else if (isBase64DataUrl(updateData.afterImage)) {
       try {
         const newPath = await saveBase64ToFile(
@@ -836,41 +899,51 @@ export const updateIdea = async (req: AuthRequest, res: Response) => {
       delete previewAfter[unsetKey];
     }
     const changes = diffIdeaChanges(existing, previewAfter);
-    const actor = buildActorFromRequest(req, { username: 'admin', role: 'system' });
-
-    const updateQuery: any = { ...updateData };
-    if (changes.length > 0) {
-      updateQuery.updatedAt = new Date();
-      updateQuery.updatedBy = actor.username;
+    if (changes.length === 0) {
+      await discardUploads(createdFiles);
+      return res.json(transformIdeaWithImageUrls(existing, configuredAssetBaseUrl()));
     }
+
+    const actor = buildActorFromRequest(req, { username: 'admin', role: 'system' });
+    const mongoUpdate: any = {
+      $set: {
+        ...updateData,
+        updatedAt: new Date(),
+        updatedBy: actor.username,
+      },
+      $inc: { __v: 1 },
+    };
     if (Object.keys(unsetFields).length > 0) {
-      updateQuery.$unset = unsetFields;
+      mongoUpdate.$unset = unsetFields;
     }
 
     const idea = await Idea.findOneAndUpdate(
       { _id: req.params.id, ...versionFilter(version) },
-      { ...updateQuery, $inc: { __v: 1 } },
+      mongoUpdate,
       { new: true, runValidators: true }
     );
     if (!idea) {
       await discardUploads(createdFiles);
-      return res.status(409).json({ message: EDIT_CONFLICT });
+      const latestDoc = await Idea.findById(req.params.id);
+      return res.status(409).json(
+        latestDoc
+          ? { message: EDIT_CONFLICT, latest: transformIdeaWithImageUrls(latestDoc, configuredAssetBaseUrl()) }
+          : { message: EDIT_CONFLICT, latest: null, deleted: true }
+      );
     }
 
     persisted = true;
     await Promise.all([...filesToDelete].map(deleteFileIfLocal));
 
-    if (changes.length > 0) {
-      await recordIdeaHistory({
-        ideaId: idea._id,
-        ideaCode: idea.ideaCode,
-        action: 'update',
-        source: 'admin_edit',
-        actor,
-        changes,
-      });
-      await enqueueIdeaPushToSheet(idea);
-    }
+    await recordIdeaHistory({
+      ideaId: idea._id,
+      ideaCode: idea.ideaCode,
+      action: 'update',
+      source: 'admin_edit',
+      actor,
+      changes,
+    });
+    await enqueueIdeaPushToSheet(idea);
 
     // Transform response với image URLs
     const assetBaseUrl = configuredAssetBaseUrl();
