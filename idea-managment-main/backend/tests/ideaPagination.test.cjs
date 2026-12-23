@@ -108,6 +108,18 @@ test('BE-11: Make realtime paginates legacy ideas missing submissionDate with an
     }
     assert.deepEqual(allCodes, ['NULL-1', 'NULL-2', 'DATE-1', 'DATE-2']);
 
+    // A client that only stores the older ISO `cursor` must move past undated rows
+    const legacyCodes = [];
+    let since;
+    for (let i = 0; i < 3; i++) {
+      const res = await page(since ? { since: new Date(since), limit: 2 } : { limit: 2 });
+      legacyCodes.push(res.data.map(row => row.ideaCode));
+      assert.ok(res.cursor, 'legacy cursor is always returned');
+      since = res.cursor;
+    }
+    assert.deepEqual(legacyCodes[0], ['NULL-1', 'NULL-2']);
+    assert.deepEqual(legacyCodes[1], ['DATE-1', 'DATE-2']);
+
     // With `to=d1`: initial page with outer `$lte` excludes null submissionDates;
     // when starting from `after=null.<id>` with `to=d1`, finishes remaining nulls then dated rows <= d1
     const firstAll = await page({});

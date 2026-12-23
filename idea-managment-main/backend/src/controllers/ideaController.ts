@@ -310,12 +310,8 @@ export const createIdea = async (req: AuthRequest, res: Response) => {
       status: ideaStatus,
       implementationDepartment,
       note,
-      benefitValue: req.user
-        ? (benefitValue === undefined ? 0 : benefitValue)
-        : 0,
-      rewardAmount: req.user
-        ? (rewardAmount === undefined ? 0 : rewardAmount)
-        : 0,
+      benefitValue: req.user ? (benefitValue ?? null) : null,
+      rewardAmount: req.user ? (rewardAmount ?? null) : null,
       rewardApprovalDate: rewardApprovalDate ? new Date(rewardApprovalDate) : undefined,
       implementationStatus,
       expectedCompletionDate: expectedCompletionDate ? new Date(expectedCompletionDate) : undefined,

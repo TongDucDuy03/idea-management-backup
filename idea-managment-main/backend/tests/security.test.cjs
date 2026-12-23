@@ -109,8 +109,8 @@ test('public submission cannot set approval, rewards, internal notes or role; em
   assert.deepEqual(Object.keys(result).sort(), ['ideaCode', 'status', 'submissionDate']);
   const stored = await Idea.findOne({ ideaCode: result.ideaCode }).lean();
   assert.equal(stored.status, 'DE_NGHI_MOI');
-  assert.equal(stored.rewardAmount, 0);
-  assert.equal(stored.benefitValue, 0);
+  assert.equal(stored.rewardAmount, null);
+  assert.equal(stored.benefitValue, null);
   assert.equal(stored.note, undefined);
   assert.equal(stored.implementationStatus, undefined);
   assert.equal(sentMail.length, 1);
@@ -520,4 +520,19 @@ test('public view and lookup return only their intended fields even when optiona
     assert.equal(response.status, 200);
     assert.deepEqual(Object.keys(await response.json()).sort(), [...progress].sort());
   }
+});
+
+test('sheet dates with Vietnamese SA/CH markers or a spaced offset keep their day, and unreadable dates are logged', t => {
+  const { parseSheetIsoDate, parseRaceRowsFromCsv } = require('../dist/services/raceDataService');
+  assert.equal(parseSheetIsoDate('13/12/2026 10:30:00 SA', 'DMY'), '2026-12-13');
+  assert.equal(parseSheetIsoDate('13/12/2026 10:30 ch', 'DMY'), '2026-12-13');
+  assert.equal(parseSheetIsoDate('2026-12-13 10:30:00 +0700'), '2026-12-13');
+  assert.equal(parseSheetIsoDate('2026-12-13 20:30:00 +00:00'), '2026-12-14');
+  assert.equal(parseSheetIsoDate('2026-12-13 10:30:00+07'), '2026-12-13');
+  assert.equal(parseSheetIsoDate('13/12/2026 10:30 XX', 'DMY'), '');
+  const warn = t.mock.method(console, 'warn', () => {});
+  const rows = parseRaceRowsFromCsv('Mã ý tưởng,Ngày gửi,Đơn vị\nA,2026-12-13,QA\nB,không rõ,QA\nC,,QA');
+  assert.deepEqual(rows.map(r => r.ideaCode), ['A']);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(warn.mock.calls[0].arguments.join(' '), /1 .*B/);
 });

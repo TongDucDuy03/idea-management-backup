@@ -13,6 +13,7 @@ export interface GoogleSheetsTransport {
   getSpreadsheetId: () => string;
   readSheetRows: () => Promise<string[][]>;
   readHeaderFormulas?: () => Promise<string[]>;
+  readSheetRanges?: (sheetName: string, ranges: string[]) => Promise<string[][][]>;
   batchUpdateCells: (updates: SheetCellUpdate[]) => Promise<void>;
   appendSheetRows: (rows: any[][]) => Promise<void>;
   deleteSheetRows?: (rowNumbers1Based: number[]) => Promise<void>;
@@ -266,6 +267,32 @@ async function httpReadSheetRows(): Promise<string[][]> {
   });
 
   return Array.isArray(res.data?.values) ? res.data.values : [];
+}
+
+/** Đọc một số vùng (ví dụ "1:1", "J2:J") của một tab bất kỳ trong cùng Google Sheet. */
+export function readSheetRanges(sheetName: string, ranges: string[]): Promise<string[][][]> {
+  return withSheetsRetry(true, async () => {
+    if (testTransportOverride) {
+      return testTransportOverride.readSheetRanges
+        ? testTransportOverride.readSheetRanges(sheetName, ranges)
+        : ranges.map(() => []);
+    }
+    const creds = resolveServiceAccountCredentials();
+    if (!creds) {
+      throw new Error('Chưa cấu hình Google Service Account & GSHEET_SYNC_SPREADSHEET_ID');
+    }
+    const token = await getGoogleAccessToken(creds.clientEmail, creds.privateKey);
+    const query = ranges
+      .map((range) => `ranges=${encodeURIComponent(`${escapeSheetNameForA1(sheetName)}!${range}`)}`)
+      .join('&');
+    const res = await axios.get<{ valueRanges?: Array<{ values?: string[][] }> }>(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        creds.spreadsheetId
+      )}/values:batchGet?${query}`,
+      { headers: { Authorization: `Bearer ${token}` }, timeout: 25000 }
+    );
+    return ranges.map((_, index) => res.data?.valueRanges?.[index]?.values || []);
+  });
 }
 
 // Mỗi lần gọi batchUpdate chỉ tính là 1 yêu cầu ghi, dù chứa nhiều ô.

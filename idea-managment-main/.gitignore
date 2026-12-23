@@ -19,6 +19,9 @@ backend/dist
 # Uploads người dùng
 backend/uploads
 
+# Con dấu công ty: chép tay lên server, không đưa lên Git
+backend/assets/company-seal.png
+
 # Logs / OS
 *.log
 npm-debug.log*

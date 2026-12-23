@@ -20,6 +20,9 @@ async function main() {
   await mongoose.connect(mongo.getUri());
   uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'idea-e2e-'));
   process.env.UPLOAD_DIR = uploadDir;
+  // Con dấu thật không nằm trong Git; dùng ảnh PNG 1x1 thay thế.
+  process.env.COMPANY_SEAL_PATH = process.env.E2E_SEAL_PATH || path.join(uploadDir, 'seal.png');
+  if (!process.env.E2E_SEAL_PATH) await fs.writeFile(process.env.COMPANY_SEAL_PATH, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64'));
   const User = require('../../backend/dist/models/User').default;
   const Idea = require('../../backend/dist/models/Idea').default;
   const Session = require('../../backend/dist/models/Session').default;
@@ -29,6 +32,7 @@ async function main() {
   const { setGoogleSheetsTransportForTesting } = require('../../backend/dist/services/googleSheetsClient');
   await Promise.all([User.init(), Idea.init(), Session.init(), RateBucket.init()]);
   let mockSheetRows = [];
+  let mockDecisions = [];
   const app = express();
   // These fixture-only endpoints do not exist in the shipped application.
   app.post('/__test/reset', async (_req, res) => {
@@ -73,6 +77,7 @@ async function main() {
       res.json({ ok: true, configured: false });
       return;
     }
+    mockDecisions = Array.isArray(req.body?.decisions) ? req.body.decisions : [];
     mockSheetRows = Array.isArray(req.body?.rows)
       ? req.body.rows.map((row) => (Array.isArray(row) ? row.map((cell) => String(cell ?? '')) : []))
       : [];
@@ -82,6 +87,9 @@ async function main() {
       getSpreadsheetId: () => 'e2e-mock-sheet',
       readSheetRows: async () => mockSheetRows.map((row) => [...row]),
       readHeaderFormulas: async () => (mockSheetRows[0] || []).map(() => ''),
+      readSheetRanges: async (_sheet, ranges) => ranges.map((range) => range === '1:1'
+        ? [['STT', 'Mã ý tưởng', 'Mã QĐ']]
+        : mockDecisions.map((row) => [row[range.startsWith('B') ? 0 : 1]])),
       batchUpdateCells: async () => {},
       appendSheetRows: async () => {},
       deleteSheetRows: async () => {},

@@ -249,6 +249,36 @@ test('actual A3 PDF download and layout editor settings/export', async ({ page }
   await pdfDownload(page, page.getByRole('button', { name: 'Xuất PDF', exact: true }));
 });
 
+test('A3 layout export adds the reward decision as a second A4 page', async ({ page, request }) => {
+  await request.post('/__test/mock-sheet', { data: { rows: [], decisions: [['E2E-A3', 'CT26.304']] } });
+  await login(page);
+  await page.getByRole('button', { name: 'Export Báo Cáo', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Chọn tất cả' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Xem trước & căn chỉnh' }).click();
+  await expect(page.getByLabel('Số quyết định')).toHaveValue('CT26.304');
+  await page.getByLabel('Đơn vị hỗ trợ triển khai').fill('Phòng Kỹ thuật');
+  const preview = page.getByRole('img', { name: 'Xem trước quyết định khen thưởng' });
+  await expect(preview).toContainText('200,000 đ (Hai trăm nghìn đồng)');
+  await expect(preview.locator('image')).toHaveAttribute('href', /^data:image\/png/);
+  await preview.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath('decision-preview.png') });
+  const boxes = async (download) => ((await fs.readFile(await download.path())).toString('latin1')
+    .match(/\/MediaBox \[[^\]]+\]/g) || []).map(box => box.match(/[\d.]+/g).slice(2).map(value => Math.round(Number(value))));
+  const button = page.getByRole('button', { name: 'Xuất PDF', exact: true });
+  const download = await pdfDownload(page, button);
+  expect(download.suggestedFilename()).toBe('CT26.304_E2E-A3.pdf');
+  await download.saveAs(test.info().outputPath('decision.pdf'));
+  const images = async (file) => ((await fs.readFile(await file.path())).toString('latin1').match(/\/Subtype \/Image/g) || []).length;
+  const stamped = await images(download);
+  await page.getByLabel('Đóng dấu công ty').uncheck();
+  expect(await images(await pdfDownload(page, button))).toBeLessThan(stamped);
+  expect(await boxes(download)).toEqual([[1191, 842], [595, 842]]);
+  await page.getByLabel('Kèm quyết định khen thưởng').uncheck();
+  const single = await pdfDownload(page, button);
+  expect(await boxes(single)).toEqual([[1191, 842]]);
+  expect(single.suggestedFilename()).not.toContain('CT26');
+});
+
 test('statistics filters, comparison, charts, drilldown and actual PDF export', async ({ page }) => {
   await login(page); await page.goto('/statistics');
   await page.getByRole('button', { name: 'Tháng này', exact: true }).click();
@@ -512,14 +542,14 @@ test('E2E-03 cursor pagination loads more than 1000 records across admin, admin-
   await expect(page.getByText(/1[.,]?052/).first()).toBeVisible();
 });
 
-test('E2E-04 Excel export preserves Vietnamese bullets, neutralizes formulas and view-only avoids dash placeholders', async ({ page }) => {
+test('E2E-04 Excel export keeps text unchanged, never writes formulas and view-only avoids dash placeholders', async ({ page }) => {
   await login(page);
   const me = await (await page.request.get('/api/auth/session')).json();
   const csrfHeaders = { 'X-CSRF-Token': me.csrfToken, Origin: 'http://127.0.0.1:4173' };
   const rowsBefore = await dataRows(page);
   const a3 = rowsBefore.find(r => r.ideaCode === 'E2E-A3');
   const nw = rowsBefore.find(r => r.ideaCode === 'E2E-NEW');
-  const bulletNote = '- Giảm thời gian chờ\n+ Tăng hiệu suất';
+  const bulletNote = '-Giảm thời gian chờ\n+ Tăng hiệu suất';
   expect((await page.request.put('/api/ideas/' + a3._id, {
     headers: csrfHeaders,
     data: { note: bulletNote, solution: '=1+1' },
@@ -539,7 +569,11 @@ test('E2E-04 Excel export preserves Vietnamese bullets, neutralizes formulas and
   const adminRows = XLSX.utils.sheet_to_json(adminBook.Sheets[adminBook.SheetNames[0]]);
   const exportedA3 = adminRows.find(r => r['Mã ý tưởng'] === 'E2E-A3');
   expect(exportedA3['Ghi chú']).toBe(bulletNote);
-  expect(exportedA3['Thực trạng']).toBe("'=1+1");
+  expect(exportedA3['Thực trạng']).toBe('=1+1');
+  // Lưu dạng chữ, không phải công thức
+  const cells = Object.values(adminBook.Sheets[adminBook.SheetNames[0]]);
+  expect(cells.filter(cell => cell && cell.f)).toEqual([]);
+  expect(cells.find(cell => cell && cell.v === '=1+1').t).toBe('s');
 
   // Re-import round-trip must have 0 errors
   await page.getByRole('button', { name: 'Import', exact: true }).click();

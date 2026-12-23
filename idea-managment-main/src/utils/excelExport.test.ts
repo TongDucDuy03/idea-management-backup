@@ -1,4 +1,4 @@
-import { escapeSpreadsheetFormula, formatNullableVnd, hasNumericValue } from './excelExport';
+import { formatNullableVnd, hasNumericValue } from './excelExport';
 import {
   formatVietnamDate,
   formatVietnamDateTime,
@@ -7,34 +7,6 @@ import {
 } from './ideaTextParser';
 
 describe('excelExport helpers', () => {
-  test('neutralizes dangerous spreadsheet formula payloads', () => {
-    const payloads = [
-      '=HYPERLINK("https://evil.test","click")',
-      '=1+1',
-      ' =1+1',
-      '\t=1+1',
-      '+SUM(1,2)',
-      '-1+1',
-      '+cmd|\'/C calc\'!A0',
-      '@SUM(A1)',
-    ];
-    for (const p of payloads) {
-      expect(escapeSpreadsheetFormula(p)).toBe(`'${p}`);
-    }
-  });
-
-  test('preserves Vietnamese bullet lines, standalone dash, and numeric values', () => {
-    expect(escapeSpreadsheetFormula('- Giảm thời gian\n- Tiết kiệm điện')).toBe(
-      '- Giảm thời gian\n- Tiết kiệm điện'
-    );
-    expect(escapeSpreadsheetFormula('+ Bổ sung cảm biến')).toBe('+ Bổ sung cảm biến');
-    expect(escapeSpreadsheetFormula('-')).toBe('-');
-    expect(escapeSpreadsheetFormula('Ý tưởng bình thường')).toBe('Ý tưởng bình thường');
-    expect(escapeSpreadsheetFormula(0)).toBe(0);
-    expect(escapeSpreadsheetFormula(-1250)).toBe(-1250);
-    expect(escapeSpreadsheetFormula(1500000.5)).toBe(1500000.5);
-  });
-
   test('formatNullableVnd distinguishes null/empty from explicit 0', () => {
     expect(hasNumericValue(null)).toBe(false);
     expect(hasNumericValue(undefined)).toBe(false);

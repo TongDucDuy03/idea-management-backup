@@ -5,7 +5,7 @@ import ImportSession, { ImportRowStatus, IImportRow } from '../models/ImportSess
 import Idea, { IdeaStatus, RewardStatus, RewardCalculationMethod } from '../models/Idea';
 import { AuthRequest } from '../middleware/auth';
 import { enqueueIdeasPushToSheet, parseSheetNumber } from '../services/sheetSyncService';
-import { escapeSpreadsheetFormula, hasRewardConflict, isValidVnd, versionFilter, vietnamDay } from '../services/ideaIntegrity';
+import { escapeSpreadsheetFormula, hasRewardConflict, isValidVnd, unescapeSpreadsheetFormula, versionFilter, vietnamDay } from '../services/ideaIntegrity';
 import {
   buildActorFromRequest,
   diffIdeaChanges,
@@ -935,7 +935,10 @@ export const previewImport = async (req: Request, res: Response) => {
     const importRows: IImportRow[] = [];
     const firstByCode = new Map<string, IImportRow>();
     for (let i = 0; i < rows.length; i++) {
-      const row = await validateAndParseRow(rows[i], i + 2, columnMapping);
+      const source = Object.fromEntries(
+        Object.entries(rows[i]).map(([key, value]) => [key, unescapeSpreadsheetFormula(value)])
+      );
+      const row = await validateAndParseRow(source, i + 2, columnMapping);
       importRows.push(row);
       if (!row.ideaCode) continue;
       const first = firstByCode.get(row.ideaCode);

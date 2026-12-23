@@ -84,6 +84,13 @@ export function parseStrictIsoTimestamp(value: unknown): Date | null {
  */
 const SPREADSHEET_FORMULA_RE = /^[\s\t\r]*[=@]|^[\s\t\r]*[+-](?!\s|$)/;
 
+/** Bỏ dấu ' mà các bản xuất Excel cũ đã thêm, để nhập lại không làm đổi nội dung. */
+export function unescapeSpreadsheetFormula(value: unknown): unknown {
+  return typeof value === 'string' && value[0] === "'" && SPREADSHEET_FORMULA_RE.test(value.slice(1))
+    ? value.slice(1)
+    : value;
+}
+
 export function escapeSpreadsheetFormula(value: unknown): unknown {
   if (typeof value !== 'string') return value;
   return SPREADSHEET_FORMULA_RE.test(value) ? `'${value}` : value;

@@ -93,7 +93,7 @@ import {
   formatVietnamDateTime,
   toVietnamDateStr,
 } from '../utils/ideaTextParser';
-import { escapeSpreadsheetFormula, formatNullableVnd, hasNumericValue } from '../utils/excelExport';
+import { formatNullableVnd, hasNumericValue } from '../utils/excelExport';
 
 // ==========================================
 // Module-level Constants & Pure Helpers
@@ -2954,7 +2954,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           const method = (idea as any)[field] as RewardCalculationMethod | undefined;
           row[displayName] = method ? RewardCalculationMethodLabels[method] : '';
         } else {
-          row[displayName] = escapeSpreadsheetFormula((idea as any)[field] ?? '');
+          row[displayName] = (idea as any)[field] ?? '';
         }
       });
 
@@ -2962,6 +2962,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
     });
 
     const XLSX = await import('xlsx');
+    // Chuỗi được ghi dạng chữ (không phải công thức) nên không cần thêm dấu ' phía trước.
     const ws = XLSX.utils.json_to_sheet(exportData);
     visibleFields.forEach((field, c) => {
       if (!['benefitValue', 'rewardAmount', 'rewardApprovalDate'].includes(field)) return;
@@ -3024,7 +3025,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
           const method = (idea as any)[field] as RewardCalculationMethod | undefined;
           row[displayName] = method ? RewardCalculationMethodLabels[method] : '';
         } else {
-          row[displayName] = escapeSpreadsheetFormula((idea as any)[field] ?? '');
+          row[displayName] = (idea as any)[field] ?? '';
         }
       });
 
@@ -3032,6 +3033,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ isViewOnly = false }) =
     });
 
     const XLSX = await import('xlsx');
+    // Chuỗi được ghi dạng chữ (không phải công thức) nên không cần thêm dấu ' phía trước.
     const ws = XLSX.utils.json_to_sheet(exportData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Ý tưởng cải tiến');

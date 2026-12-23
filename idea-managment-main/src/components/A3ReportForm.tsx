@@ -50,6 +50,8 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
   const [reportData, setReportData] = useState<Partial<Idea>>(idea || {});
   const originalRef = useRef<Partial<Idea> | undefined>(idea || undefined);
   const closeTimerRef = useRef<number | null>(null);
+  const latestDataRef = useRef(reportData);
+  latestDataRef.current = reportData;
 
   useEffect(() => {
     return () => {
@@ -100,7 +102,14 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
   }, [idea]);
 
 
+  // Người dùng sửa tiếp sau khi lưu: không tự đóng form nữa để khỏi mất nội dung.
+  const cancelAutoClose = () => {
+    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = null;
+  };
+
   const handleInputChange = (field: keyof Idea, value: string) => {
+    cancelAutoClose();
     setReportData(prev => ({
       ...prev,
       [field]: value
@@ -184,6 +193,7 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
     const inputEl = e.target;
     const file = inputEl.files && inputEl.files[0];
     if (!file) return;
+    cancelAutoClose();
 
     if (file.size > 15 * 1024 * 1024) {
       setError(`File ${field} quá lớn. Vui lòng chọn file nhỏ hơn 15MB.`);
@@ -205,12 +215,15 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
   const handleSave = async (autoClose = true): Promise<boolean> => {
     if (!idea) return false;
 
+    cancelAutoClose();
     setSaving(true);
     setError('');
     setSuccess('');
+    const submitted = reportData;
+    let hasNewerEdits = false;
 
     try {
-      const patch = buildIdeaSubmitPayload(reportData, originalRef.current);
+      const patch = buildIdeaSubmitPayload(submitted, originalRef.current);
       const { data } = await api.put(`/ideas/${idea._id}`, patch);
       if (data && data._id) {
         const synced: Partial<Idea> = {
@@ -219,12 +232,19 @@ const A3ReportForm: React.FC<A3ReportFormProps> = ({ idea, onClose }) => {
           afterImage: resolveIdeaImage(data, 'after'),
         };
         originalRef.current = synced;
-        setReportData(synced);
+        // Giữ lại những trường người dùng sửa thêm trong lúc chờ máy chủ.
+        const newerEdits = Object.fromEntries(
+          Object.entries(latestDataRef.current)
+            .filter(([key, value]) => value !== (submitted as Record<string, unknown>)[key])
+        );
+        hasNewerEdits = Object.keys(newerEdits).length > 0;
+        setReportData({ ...synced, ...newerEdits });
       }
 
-      setSuccess('Báo cáo A3 đã được lưu thành công!');
-      if (autoClose) {
-        if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+      setSuccess(hasNewerEdits
+        ? 'Đã lưu báo cáo A3. Phần bạn sửa thêm trong lúc lưu chưa được lưu, hãy bấm lưu lần nữa.'
+        : 'Báo cáo A3 đã được lưu thành công!');
+      if (autoClose && !hasNewerEdits) {
         closeTimerRef.current = window.setTimeout(() => {
           onClose();
         }, 2000);

@@ -203,3 +203,15 @@ test('BE-10: parseExcelDate accepts DD/MM/YYYY HH:MM(:SS) and HH:MM DD/MM/YYYY, 
   assert.equal(formatVietnamIsoDate('2026-2-31'), '');
   assert.equal(formatVietnamIsoDate('2026-12-11T17:30:00Z'), '2026-12-12');
 });
+
+test('text guarded with an apostrophe by older exports is re-imported as the original text', async () => {
+  const idea = await seed('GUARD', { benefit: '-Giảm thời gian', solution: '=1+1', note: "'Ghi chú' cũ" });
+  const session = await preview([{
+    'Mã ý tưởng': 'GUARD', 'Giải pháp': "'-Giảm thời gian", 'Thực trạng': "'=1+1", 'Ghi chú': "'Ghi chú' cũ",
+  }]);
+  assert.deepEqual(session.rows[0].payload || {}, {});
+  await commit(session, 'overwrite');
+  const saved = await Idea.findById(idea._id).lean();
+  assert.equal(saved.benefit, '-Giảm thời gian');
+  assert.equal(saved.note, "'Ghi chú' cũ");
+});

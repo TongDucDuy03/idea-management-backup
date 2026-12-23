@@ -89,8 +89,9 @@ const IdeaSchema: Schema = new Schema({
   // Legacy field giữ lại để phục vụ các script migrate cũ
   implementationDirection: { type: String, required: false },
   note: { type: String, required: false },
-  benefitValue: { type: Number, required: false, default: 0 },
-  rewardAmount: { type: Number, required: false, default: 0 },
+  // Không đặt mặc định 0: ô trống (chưa ghi nhận) khác số 0 thật.
+  benefitValue: { type: Number, required: false },
+  rewardAmount: { type: Number, required: false },
   rewardApprovalDate: { type: Date, required: false },
   rewardStatuses: {
     type: [String],

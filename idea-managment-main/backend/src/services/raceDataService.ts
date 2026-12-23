@@ -176,7 +176,7 @@ export function parseSheetIsoDate(
 
   // YYYY-MM-DD (optionally followed by space/T, valid time, and optional timezone)
   const isoMatch = s.match(
-    /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/i
+    /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i
   );
   if (isoMatch) {
     const y = Number(isoMatch[1]);
@@ -196,7 +196,7 @@ export function parseSheetIsoDate(
           const oh = Number(digits.slice(0, 2));
           const om = Number(digits.slice(2, 4));
           if (oh > 23 || om > 59) return '';
-          tz = `${sign}${digits.slice(0, 2)}:${digits.slice(2, 4)}`;
+          tz = `${sign}${digits.slice(0, 2)}:${digits.slice(2, 4) || '00'}`;
         }
         const msPart = isoMatch[7] ? `.${isoMatch[7].slice(0, 3).padEnd(3, '0')}` : '';
         const dt = new Date(
@@ -211,7 +211,7 @@ export function parseSheetIsoDate(
 
   // Resolve ambiguous dates using the source order; only fall back for unambiguous dates.
   const partsMatch = s.match(
-    /^(\d{1,2})([/-])(\d{1,2})\2(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?$/i
+    /^(\d{1,2})([/-])(\d{1,2})\2(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM|SA|CH))?)?$/i
   );
   if (!partsMatch) return '';
 
@@ -322,6 +322,7 @@ export function parseRaceRowsFromCsv(csvText: string): RawRaceIdeaInput[] {
   }
 
   const rows: RawRaceIdeaInput[] = [];
+  const unreadableDates: string[] = [];
   for (let i = 1; i < table.length; i += 1) {
     const cols = table[i];
     if (!cols || cols.length === 0) continue;
@@ -330,7 +331,10 @@ export function parseRaceRowsFromCsv(csvText: string): RawRaceIdeaInput[] {
     if (!ideaCode) continue;
 
     const dt = parseSheetIsoDate(cols[idxDate]);
-    if (!dt) continue;
+    if (!dt) {
+      if (String(cols[idxDate] ?? '').trim()) unreadableDates.push(ideaCode);
+      continue;
+    }
 
     rows.push({
       ideaCode,
@@ -342,6 +346,11 @@ export function parseRaceRowsFromCsv(csvText: string): RawRaceIdeaInput[] {
     });
   }
 
+  if (unreadableDates.length) {
+    console.warn(
+      `[RACE] Bỏ qua ${unreadableDates.length} dòng có "Ngày gửi" không đọc được: ${unreadableDates.slice(0, 10).join(', ')}`
+    );
+  }
   return rows;
 }
 

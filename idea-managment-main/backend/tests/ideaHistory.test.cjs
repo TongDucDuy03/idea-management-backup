@@ -457,13 +457,23 @@ test('BE-06: impossible calendar dates are rejected for rewardApprovalDate and a
   assert.equal((await okLeap.json()).rewardApprovalDate, '2024-02-29T07:30:00.000Z');
 });
 
-test('BE-07: clearing benefitValue/rewardAmount stores explicit null distinct from 0, while public submit keeps 0', async () => {
+test('BE-07: clearing benefitValue/rewardAmount stores explicit null distinct from 0, and an unstated amount is never recorded as 0', async () => {
   const admin = await login();
-  const pubRes = await request('/api/ideas', { method: 'POST', body: { department: 'QA', idea: 'Public zero' } });
+  const pubRes = await request('/api/ideas', { method: 'POST', body: { department: 'QA', idea: 'Public blank' } });
   assert.equal(pubRes.status, 201);
   const pubDoc = await Idea.findOne({ ideaCode: (await pubRes.json()).ideaCode }).lean();
-  assert.equal(pubDoc.benefitValue, 0);
-  assert.equal(pubDoc.rewardAmount, 0);
+  assert.equal(pubDoc.benefitValue, null);
+  assert.equal(pubDoc.rewardAmount, null);
+  const omitted = await (await request('/api/ideas/admin', {
+    ...admin, method: 'POST', body: { department: 'QA', idea: 'Admin omits money' },
+  })).json();
+  assert.equal(omitted.benefitValue, null);
+  assert.equal(omitted.rewardAmount, null);
+  const zero = await (await request('/api/ideas/admin', {
+    ...admin, method: 'POST', body: { department: 'QA', idea: 'Real zero', benefitValue: 0, rewardAmount: 0 },
+  })).json();
+  assert.equal(zero.benefitValue, 0);
+  assert.equal(zero.rewardAmount, 0);
 
   const created = await (await request('/api/ideas/admin', {
     ...admin, method: 'POST', body: { department: 'QA', idea: 'Money Test', benefitValue: 1500000.5, rewardAmount: 50000 },
@@ -521,6 +531,19 @@ test('BE-07: clearing benefitValue/rewardAmount stores explicit null distinct fr
   assert.equal(lastHist.changes[0].field, 'rewardAmount');
   assert.equal(lastHist.changes[0].oldValue, 0);
   assert.equal(lastHist.changes[0].newValue, null);
+});
+
+test('entering 0 on a legacy idea without a stored amount is saved and recorded', async () => {
+  const admin = await login();
+  const { insertedId } = await Idea.collection.insertOne({ ideaCode: 'LEGACY-ZERO', department: 'QA', idea: 'Old', submissionDate: new Date() });
+  const res = await request('/api/ideas/' + insertedId, { ...admin, method: 'PUT', body: { __v: 0, benefitValue: 0 } });
+  assert.equal(res.status, 200);
+  const saved = await Idea.collection.findOne({ _id: insertedId });
+  assert.equal(saved.benefitValue, 0);
+  assert.equal(saved.__v, 1);
+  assert.equal('rewardAmount' in saved, false);
+  const hist = await IdeaHistory.findOne({ ideaId: insertedId, action: 'update' }).lean();
+  assert.deepEqual(hist.changes.map(c => [c.field, c.oldValue, c.newValue]), [['benefitValue', null, 0]]);
 });
 
 test('BE-13: updateIdea cleans up first saved image when second image upload fails', async t => {

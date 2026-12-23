@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { getSheetConfigInfo } from '../services/googleSheetsClient';
+import { DecisionSheetLayoutError, findDecisionNumber } from '../services/decisionNumberService';
 import {
   applySheetRowToIdea,
   countPendingSheetDeletes,
@@ -130,6 +131,23 @@ export const pushAllToSheetHandler = async (_req: AuthRequest, res: Response) =>
     console.error('[SHEET_SYNC] Push all error:', error);
     return res.status(400).json({
       message: error?.message || 'Không thể đẩy dữ liệu sang Google Sheet',
+    });
+  }
+};
+
+export const getDecisionNumberHandler = async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!getSheetConfigInfo().configured) {
+    return res.status(503).json({ message: 'Máy chủ chưa kết nối Google Sheet. Vui lòng nhập số quyết định.' });
+  }
+  try {
+    return res.json(await findDecisionNumber(req.params.ideaCode));
+  } catch (error: any) {
+    console.error('[SHEET_SYNC] Decision number error:', error?.message);
+    return res.status(502).json({
+      message: error instanceof DecisionSheetLayoutError
+        ? error.message
+        : 'Không đọc được số quyết định từ Google Sheet. Vui lòng nhập tay.',
     });
   }
 };

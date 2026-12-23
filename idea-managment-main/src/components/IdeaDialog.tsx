@@ -571,6 +571,16 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
     setInfoNotice(`Đã nạp bản mới nhất (v${conflictLatest.__v ?? 0}).`);
   };
 
+  // Đang lưu thì không cho đóng: kết quả trả về trễ sẽ rơi vào ý tưởng khác vừa mở.
+  const handleClose = () => {
+    if (!submitting) onClose();
+  };
+
+  /** Chỉ kiểm tra số tiền vừa sửa; số tiền cũ sai quy cách không được chặn việc sửa trường khác. */
+  const isEditedMoneyInvalid = (field: 'benefitValue' | 'rewardAmount'): boolean =>
+    String(formData[field] ?? '').trim() !== String(original.current?.[field] ?? '').trim() &&
+    isMoneyFieldInvalid(formData[field], field === 'rewardAmount');
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || conflictLatest || conflictDeleted || imageBusy.beforeImage || imageBusy.afterImage) {
@@ -582,10 +592,10 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
         setError('Vui lòng nhập phòng ban và nội dung ý tưởng');
         return;
       }
-      if (isMoneyFieldInvalid(formData.benefitValue, false) || isMoneyFieldInvalid(formData.rewardAmount, true)) {
+      if (isEditedMoneyInvalid('benefitValue') || isEditedMoneyInvalid('rewardAmount')) {
         setActiveTab(4);
         setError(
-          isMoneyFieldInvalid(formData.benefitValue, false)
+          isEditedMoneyInvalid('benefitValue')
             ? 'Giá trị làm lợi không hợp lệ (chỉ nhập số không âm).'
             : 'Tiền thưởng phải là số nguyên không âm.'
         );
@@ -637,7 +647,7 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       maxWidth="md"
       fullWidth
       PaperProps={{
@@ -681,7 +691,7 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
             </Box>
           )}
         </Box>
-        <IconButton onClick={onClose} size="small" aria-label="Đóng hộp thoại" sx={{ color: '#64748B' }}>
+        <IconButton onClick={handleClose} disabled={submitting} size="small" aria-label="Đóng hộp thoại" sx={{ color: '#64748B' }}>
           <CloseIcon fontSize="small" />
         </IconButton>
       </DialogTitle>
@@ -1519,7 +1529,8 @@ const IdeaDialog: React.FC<IdeaDialogProps> = ({
             }}
           >
             <Button
-              onClick={onClose}
+              onClick={handleClose}
+              disabled={submitting}
               variant="outlined"
               sx={{ color: '#475569', borderColor: '#CBD5E1', px: 2.5 }}
             >

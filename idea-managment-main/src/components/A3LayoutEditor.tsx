@@ -7,11 +7,14 @@ import {
   Dialog,
   Divider,
   FormControl,
+  FormControlLabel,
   IconButton,
   InputLabel,
   MenuItem,
   Select,
   Slider,
+  Switch,
+  TextField,
   Typography,
 } from '@mui/material';
 import {
@@ -22,6 +25,17 @@ import {
   RestartAlt,
   Save,
 } from '@mui/icons-material';
+import api from '../api/config';
+import RewardDecisionPreview from './RewardDecisionPreview';
+import {
+  addDecisionPage,
+  cleanDecisionNumber,
+  decisionFileName,
+  DecisionData,
+  defaultSupportUnit,
+  hasDecisionAmount,
+  rewardTextMismatch,
+} from '../utils/rewardDecision';
 import { reportFileName } from '../utils/reportFileName';
 import { safeImageSource } from '../utils/safeHtml';
 import { Idea } from '../types';
@@ -288,6 +302,16 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [, setViewportTick] = useState(0);
+  // Trang 2: quyết định khen thưởng. null = đang dùng giá trị lấy từ báo cáo.
+  const [includeDecision, setIncludeDecision] = useState(true);
+  const [decisionNumber, setDecisionNumber] = useState('');
+  const [decisionLoading, setDecisionLoading] = useState(false);
+  const [decisionNotice, setDecisionNotice] = useState('');
+  const [includeSeal, setIncludeSeal] = useState(true);
+  const [sealImage, setSealImage] = useState('');
+  const [sealFailed, setSealFailed] = useState(false);
+  const [titleOverride, setTitleOverride] = useState<string | null>(null);
+  const [supportOverride, setSupportOverride] = useState<string | null>(null);
 
   /* Re-calculate fit-scale whenever the viewport resizes */
   useEffect(() => {
@@ -330,6 +354,55 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
     setError('');
   }, [open, reportStorageKey]);
 
+  const canDecide = hasDecisionAmount(idea.rewardAmount);
+
+  useEffect(() => {
+    setIncludeDecision(true);
+    setIncludeSeal(true);
+    setDecisionNumber('');
+    setDecisionNotice('');
+    setDecisionLoading(false);
+    setTitleOverride(null);
+    setSupportOverride(null);
+    if (!open || !canDecide || !idea.ideaCode) return undefined;
+    let active = true;
+    setDecisionLoading(true);
+    api.get(`/sync/decision-number/${encodeURIComponent(idea.ideaCode)}`, { timeout: 15000 })
+      .then(({ data }) => {
+        if (!active) return;
+        setDecisionNumber(cleanDecisionNumber(data?.decisionNumber));
+        setDecisionNotice(data?.decisionNumber ? '' : data?.message || 'Chưa có số quyết định.');
+      })
+      .catch(lookupError => {
+        if (!active) return;
+        setDecisionNotice(
+          lookupError?.response?.data?.message || 'Không lấy được số quyết định từ Google Sheet. Vui lòng nhập tay.'
+        );
+      })
+      .finally(() => { if (active) setDecisionLoading(false); });
+    return () => { active = false; };
+  }, [open, idea._id, idea.ideaCode, canDecide]);
+
+  useEffect(() => {
+    setSealImage('');
+    setSealFailed(false);
+    if (!open || !canDecide) return undefined;
+    let active = true;
+    api.get('/company-seal', { responseType: 'blob', timeout: 15000 })
+      .then(({ data }) => new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(data);
+      }))
+      .then(image => {
+        if (!image.startsWith('data:image/png')) throw new Error('Con dấu không phải ảnh PNG');
+        if (active) setSealImage(image);
+      })
+      .catch(() => { if (active) setSealFailed(true); });
+    return () => { active = false; };
+  }, [open, canDecide]);
+
   const structuredIdea = useMemo(() => parseStructuredIdeaText(idea.idea), [idea.idea]);
   const hasStructuredSections = Boolean(
     structuredIdea.currentSituation ||
@@ -370,6 +443,18 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
       structuredIdea.reward ||
       'Chưa có nội dung khen thưởng',
   }), [idea, structuredIdea, hasStructuredSections]);
+
+  const withDecision = canDecide && includeDecision;
+  const withSeal = withDecision && includeSeal;
+  const decisionData: DecisionData = {
+    decisionNumber,
+    recipient: idea.fullName || '',
+    department: idea.department || '',
+    supportUnit: supportOverride ?? defaultSupportUnit(idea.implementationDepartment, idea.department),
+    title: titleOverride ?? reportTitle.replace(/\s+/g, ' ').trim(),
+    amount: canDecide ? Number(idea.rewardAmount) : 0,
+  };
+  const rewardMismatch = canDecide ? rewardTextMismatch(sectionContent.reward, decisionData.amount) : null;
 
   const resolveImage = (key: 'beforeImage' | 'afterImage') => {
     const row = idea as any;
@@ -494,6 +579,10 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
 
   const handleExport = async () => {
     if (!canvasRef.current) return;
+    if (withDecision && !decisionData.title.trim()) {
+      setError('Vui lòng nhập tên cải tiến cho trang quyết định.');
+      return;
+    }
     setExporting(true);
     setError('');
     setMessage('');
@@ -574,8 +663,15 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
         undefined,
         'FAST'
       );
-      pdf.save(filename || reportFileName(idea.fullName, idea.ideaCode || idea._id));
-      setMessage('Đã lưu và xuất PDF đúng theo bố cục đang xem.');
+      if (withDecision) await addDecisionPage(pdf, decisionData, withSeal ? sealImage : undefined);
+      pdf.save(
+        filename ||
+        (withDecision && decisionFileName(decisionNumber, idea.ideaCode)) ||
+        reportFileName(idea.fullName, idea.ideaCode || idea._id)
+      );
+      setMessage(withDecision
+        ? 'Đã xuất PDF 2 trang: báo cáo A3 và quyết định khen thưởng.'
+        : 'Đã lưu và xuất PDF đúng theo bố cục đang xem.');
     } catch (exportError) {
       console.error('A3 layout export error:', exportError);
       const detail = exportError instanceof Error
@@ -769,7 +865,7 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
             size="small"
             variant="contained"
             startIcon={<Download fontSize="small" />}
-            disabled={exporting}
+            disabled={exporting || (withDecision && decisionLoading) || (withSeal && !sealImage)}
             onClick={handleExport}
           >
             {exporting ? 'Đang xử lý...' : 'Xuất PDF'}
@@ -777,7 +873,8 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
         </Box>
 
         <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
-          <Box ref={viewportRef} sx={{ flex: 1, minWidth: 0, overflow: 'auto', p: 3, display: 'flex', alignItems: zoom === 'fit' ? 'center' : 'flex-start', justifyContent: 'center' }}>
+          <Box ref={viewportRef} sx={{ flex: 1, minWidth: 0, overflow: 'auto', p: 3, display: 'flex' }}>
+            <Box sx={{ m: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
             <Box sx={{
               width: A3_CANVAS_WIDTH * displayScale,
               height: A3_CANVAS_HEIGHT * displayScale,
@@ -886,13 +983,85 @@ const A3LayoutEditor: React.FC<A3LayoutEditorProps> = ({
                 </Box>
               </Box>
             </Box>
+            {withDecision && <RewardDecisionPreview data={decisionData} width={794 * displayScale} sealImage={withSeal ? sealImage : undefined} />}
+            </Box>
           </Box>
 
           <Box sx={{ width: 300, flexShrink: 0, backgroundColor: '#fff', borderLeft: '1px solid #cbd5e1', p: 2, overflowY: 'auto' }}>
-            <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>Thuộc tính ô</Typography>
-            <Chip label={selectedMeta.label} size="small" color="primary" sx={{ mt: 1, mb: 2 }} />
             {message && <Alert severity="success" sx={{ mb: 2 }}>{message}</Alert>}
             {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+            <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>Trang 2: Quyết định khen thưởng</Typography>
+            <FormControlLabel
+              control={
+                <Switch
+                  size="small"
+                  checked={withDecision}
+                  disabled={!canDecide || exporting}
+                  onChange={event => setIncludeDecision(event.target.checked)}
+                />
+              }
+              label="Kèm quyết định khen thưởng"
+              sx={{ my: 0.5 }}
+            />
+            {!canDecide && (
+              <Alert severity="info">Chưa có Tiền thưởng (số nguyên lớn hơn 0) nên PDF chỉ có trang A3.</Alert>
+            )}
+            {withDecision && (
+              <Box sx={{ display: 'grid', gap: 1.5, mt: 1 }}>
+                <TextField
+                  size="small"
+                  label="Số quyết định"
+                  value={decisionNumber}
+                  disabled={decisionLoading || exporting}
+                  onChange={event => setDecisionNumber(event.target.value)}
+                  helperText={decisionLoading ? 'Đang lấy số từ Google Sheet...' : decisionNotice || undefined}
+                />
+                <TextField
+                  size="small"
+                  label="Tên cải tiến"
+                  multiline
+                  maxRows={6}
+                  value={decisionData.title}
+                  disabled={exporting}
+                  onChange={event => setTitleOverride(event.target.value)}
+                />
+                <TextField
+                  size="small"
+                  label="Đơn vị hỗ trợ triển khai"
+                  value={decisionData.supportUnit}
+                  disabled={exporting}
+                  onChange={event => setSupportOverride(event.target.value)}
+                  helperText="Để trống nếu không có"
+                />
+                <Typography variant="body2">
+                  Tiền thưởng: <b>{decisionData.amount.toLocaleString('vi-VN')} đ</b>
+                </Typography>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={includeSeal}
+                      disabled={exporting}
+                      onChange={event => setIncludeSeal(event.target.checked)}
+                    />
+                  }
+                  label="Đóng dấu công ty"
+                />
+                {withSeal && sealFailed && (
+                  <Alert severity="error">
+                    Không tải được con dấu. Hãy đóng rồi mở lại màn hình này, hoặc tắt “Đóng dấu công ty” để xuất bản không dấu.
+                  </Alert>
+                )}
+                {rewardMismatch && (
+                  <Alert severity="warning">
+                    Số tiền trên trang A3 khác ô Tiền thưởng: “{rewardMismatch}”. Hãy kiểm tra trước khi trình ký.
+                  </Alert>
+                )}
+              </Box>
+            )}
+            <Divider sx={{ my: 2.5 }} />
+            <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>Thuộc tính ô</Typography>
+            <Chip label={selectedMeta.label} size="small" color="primary" sx={{ mt: 1, mb: 2 }} />
 
             <Typography variant="body2" sx={{ fontWeight: 700 }}>Cỡ chữ: {selectedStyle.fontSize}px</Typography>
             <Slider

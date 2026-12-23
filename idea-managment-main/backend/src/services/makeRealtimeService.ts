@@ -36,7 +36,9 @@ function pagePosition(date: unknown, id: unknown) {
   if (parsed && Number.isFinite(parsed.getTime())) {
     return { cursor: parsed.toISOString(), nextCursor: `${parsed.getTime()}.${id}` };
   }
-  return { nextCursor: `null.${id}` };
+  // Dòng thiếu ngày đứng đầu danh sách. Client cũ chỉ dùng since cần một mốc để đi tiếp
+  // sang các dòng có ngày, nếu không sẽ nhận lại trang đầu mãi.
+  return { cursor: new Date(0).toISOString(), nextCursor: `null.${id}` };
 }
 
 function timeQuery(field: 'submissionDate' | 'createdAt', { from, to, since, after }: RealtimeQueryParams) {

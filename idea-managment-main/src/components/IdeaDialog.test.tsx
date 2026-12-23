@@ -221,4 +221,39 @@ describe('IdeaDialog — money, enum, timezone, image error and 409 recovery', (
     expect(screen.getByText('Trùng')).toBeInTheDocument();
     expect(screen.getByText('Đã xóa ảnh')).toBeInTheDocument();
   });
+
+  test('cannot be closed while a save is pending, so the result never reaches another idea', async () => {
+    let fail: (reason: unknown) => void = () => {};
+    const onSave = jest.fn(() => new Promise<void>((_, reject) => { fail = reject; }));
+    const onClose = jest.fn();
+    render(<IdeaDialog open isEdit idea={baseIdea} onSave={onSave} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cập nhật' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+
+    expect(screen.getByRole('button', { name: 'Đóng hộp thoại' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Hủy' })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+
+    fail({ response: { status: 500, data: { message: 'Lỗi máy chủ' } } });
+    expect(await screen.findByText('Lỗi máy chủ')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test('an old invalid amount does not block editing other fields, but a newly typed one does', async () => {
+    const onSave = jest.fn().mockResolvedValue(undefined);
+    const legacy = { ...baseIdea, rewardAmount: 1000.5 };
+    render(<IdeaDialog open isEdit idea={legacy} onSave={onSave} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/Họ và tên/), { target: { value: 'Nguyễn Văn B' } });
+    openRewardTab();
+    fireEvent.change(screen.getByLabelText('Tiền thưởng (VND)'), { target: { value: '2000.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cập nhật' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Tiền thưởng phải là số nguyên không âm/);
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Tiền thưởng (VND)'), { target: { value: '1000.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cập nhật' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ __v: 3, fullName: 'Nguyễn Văn B' }));
+  });
 });

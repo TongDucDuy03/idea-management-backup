@@ -55,7 +55,12 @@ async function assertSafeReport() {
 }
 
 test('A3LayoutEditor treats stored fields as text and rejects malicious image attributes', async () => {
+  (api.get as jest.Mock).mockImplementation(async (url: string) => ({
+    data: url === '/company-seal' ? new Blob(['png'], { type: 'image/png' }) : {},
+  }));
   render(<A3LayoutEditor open idea={idea} onClose={() => {}} />);
+  // Nút xuất chờ tra xong số quyết định và tải con dấu.
+  await waitFor(() => expect(screen.getByRole('button', { name: /Xuất PDF/i })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: /Xuất PDF/i }));
   await assertSafeReport();
 });
